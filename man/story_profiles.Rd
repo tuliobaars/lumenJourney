@@ -2,46 +2,45 @@
 % Please edit documentation in R/story_profiles.R
 \name{story_profiles}
 \alias{story_profiles}
-\title{Fictitious study profiles for the study story}
+\title{Disease areas of the study story}
 \usage{
 story_profiles()
 }
 \value{
-A data.frame with one row per profile: \code{profile} (the name to
-use), \code{area}, \code{study}, \code{disease}, \code{phase} and \code{drug}.
+A data.frame with one row per disease area: \code{area} (the name to use
+in \code{\link[=story_setup]{story_setup()}}), \code{label}, \code{study}, \code{disease}, \code{phase}, \code{drug},
+\code{patients} (default number), \code{arms} (default number of treatment groups)
+and \code{allocation}.
 }
 \description{
 The synthetic data have generic labels ("A: Drug X", "B: Placebo") and no
-real treatment effect. A profile turns them into a fictitious but
-realistic study of one therapeutic area, for the study story only (the teal
-app keeps the original data):
+real treatment effect. A disease area turns them into a fictitious but
+realistic study, for the study story only (the teal app keeps the original
+data):
 \itemize{
-\item \strong{labels}: study name, treatments, stratification factors, biomarkers,
-endpoints, response criteria, questionnaires and adverse event terms;
-\item \strong{design}: the patients are re-randomised into the study's own arms (two
-to four arms, e.g. 2:1 or a 1:1:1:1 dose-ranging design; stratified by
-\code{STRATA1}), with an optional smaller trial size (phase 2b) and a trial
-duration that fits the disease;
+\item \strong{design}: the patients are randomised into the study's own treatment
+groups (two to four, with the study's allocation ratio, stratified by
+\code{STRATA1}), the trial size and duration fit the disease;
 \item \strong{population}: age, sex, race and ethnicity that fit the disease and the
 countries;
-\item \strong{countries}: 7 to 12 countries, each with at least 8\% of the patients
-(with matching regions and patient IDs);
-\item \strong{rates}: realistic event rates per endpoint, placebo response rates and
-patient disposition (reasons for leaving the study);
+\item \strong{countries}: at least one country per 10 patients (up to the pool of
+countries), starting with the countries typical of the disease area;
+\item \strong{labels}: study name, treatments, stratification factors, biomarkers,
+endpoints, response criteria, questionnaires and adverse event terms;
+\item \strong{rates}: realistic event rates, placebo response rates and reasons for
+leaving the study;
 \item \strong{showcase effects}: benefits, differences that are not clear, and harms
-between the treatments and placebo, so the story has results to show.
+between the treatments and placebo.
 }
 }
 \details{
 The story states that the study is fictitious and lists the effects that
-were added. Use a profile with \code{\link[=story_data]{story_data()}} (\code{profile = "cardiology"}), or
-through \code{\link[=export_story_html]{export_story_html()}}, \code{\link[=run_story]{run_story()}} and \code{\link[=story_quarto]{story_quarto()}}, which
-pass it on. \code{profile = "auto"} (the default) uses \code{"oncology"} for the
-bundled and synthetic sources and no profile for parquet (real) data.
+were added. Choose the area and the design with \code{\link[=story_setup]{story_setup()}}, or in the
+story itself (button "Study setup", in every output).
 }
 \examples{
 story_profiles()
 }
 \seealso{
-\code{\link[=story_data]{story_data()}}
+\code{\link[=story_setup]{story_setup()}}, \code{\link[=story_data]{story_data()}}
 }

@@ -124,7 +124,7 @@ export function mockPayload(N = 400, seed = 2025) {
   const cat = (levels, values, label) => ({ label, type: "cat", levels, values });
   return {
     meta: {
-      schema: 1, title: null, subtitle: null, study_id: "AB12345", n: N, source: "bundled", is_synthetic: true,
+      schema: 1, title: null, subtitle: null, study_id: "AB12345", n: N, source: "bundled", is_synthetic: true, setup: { area: "auto" },
       synthetic: null, parquet_dir: null, data_created: "2025-05-01 09:30", generated: "2025-05-01 09:31", version: "0.2.0",
       reference_arm: "B: Placebo", primary_endpoint: "OS", primary_response: "BESRSPI",
       filters: ["SEX", "AGE", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"],

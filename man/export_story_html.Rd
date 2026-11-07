@@ -6,6 +6,8 @@
 \usage{
 export_story_html(
   file = "lumen-story.html",
+  setup = getOption("lumen.story_setup", story_setup()),
+  data_dir = NULL,
   source = getOption("lumen.data_source", "bundled"),
   synthetic = getOption("lumen.synthetic", list()),
   parquet_dir = getOption("lumen.parquet_dir", "cache"),
@@ -17,6 +19,17 @@ export_story_html(
 \arguments{
 \item{file}{Output file.}
 
+\item{setup}{Study setup (\code{\link[=story_setup]{story_setup()}}): disease area, patients,
+treatment groups, countries, effects, names. Readers can change it in the
+story. Default: \code{"auto"} (oncology for synthetic data, none for real
+data).}
+
+\item{data_dir}{Folder with your own ADaM datasets, one file per dataset
+named after it (\code{adsl.sas7bdat}, \code{adae.parquet}, \code{adtte.xpt},
+\code{adrs.csv}, ...): parquet, SAS (\code{.sas7bdat}, \code{.xpt}) or csv. Only ADSL is
+required; the story shows what the other datasets allow. Used instead of
+\code{source} when given.}
+
 \item{source}{Data source: \code{"bundled"}, \code{"synthetic"} or \code{"parquet"}.}
 
 \item{synthetic}{Settings for the synthetic source: a list with \code{N}
@@ -26,12 +39,13 @@ export_story_html(
 
 \item{parquet_dir}{Folder read by the parquet source.}
 
-\item{data}{Payload from \code{\link[=story_data]{story_data()}}; by default built from \code{source},
-\code{synthetic} and \code{parquet_dir}.}
+\item{data}{Payload from \code{\link[=story_data]{story_data()}}; by default built from \code{setup} and
+the data (\code{data_dir}, or \code{source}, \code{synthetic} and \code{parquet_dir}).}
 
 \item{open}{Open the file in the browser afterwards?}
 
-\item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes}).}
+\item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes},
+\code{password}: the file opens with a password box, \code{"health"} by default).}
 }
 \value{
 Invisibly, the path of the written file.
@@ -39,12 +53,21 @@ Invisibly, the path of the written file.
 \description{
 Writes one self-contained \code{.html} file: data, styles and code inline, no
 server and no internet connection needed. Share it by e-mail, on an
-intranet or in a document system; it opens in any modern browser.
+intranet or in a document system; it opens in any modern browser. Readers
+can still change the study setup in it (disease area, patients, treatment
+groups, countries, ...).
 }
 \examples{
 \donttest{
 f <- export_story_html(file.path(tempdir(), "study.html"), open = FALSE)
 file.size(f)
+# a simulated heart-failure study with 612 patients and 4 treatment groups
+export_story_html(file.path(tempdir(), "cardia.html"), open = FALSE,
+                  setup = story_setup("cardiology", patients = 612, arms = 4, simulate = TRUE))
+}
+\dontrun{
+# your own ADaM files (parquet, sas7bdat, xpt or csv)
+export_story_html("study.html", data_dir = "path/to/adam")
 }
 }
 \seealso{

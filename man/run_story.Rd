@@ -5,15 +5,28 @@
 \title{Run the study story as a Shiny app}
 \usage{
 run_story(
+  setup = getOption("lumen.story_setup", story_setup()),
+  data_dir = NULL,
   source = getOption("lumen.data_source", "bundled"),
   synthetic = getOption("lumen.synthetic", list()),
   parquet_dir = getOption("lumen.parquet_dir", "cache"),
-  allow = c("bundled", "synthetic"),
+  uploads = TRUE,
+  data_root = NULL,
+  max_upload_mb = 500,
   max_n = 1500L,
+  password = getOption("lumen.story_password", "health"),
   ...
 )
 }
 \arguments{
+\item{setup}{Study setup (\code{\link[=story_setup]{story_setup()}}): disease area, patients,
+treatment groups, countries, effects, names. Readers can change it in the
+story. Default: \code{"auto"} (oncology for synthetic data, none for real
+data).}
+
+\item{data_dir}{Folder with your own ADaM files to open the app with (see
+\code{\link[=story_data]{story_data()}}); otherwise the app opens with \code{source}.}
+
 \item{source}{Data source: \code{"bundled"}, \code{"synthetic"} or \code{"parquet"}.}
 
 \item{synthetic}{Settings for the synthetic source: a list with \code{N}
@@ -23,11 +36,20 @@ run_story(
 
 \item{parquet_dir}{Folder read by the parquet source.}
 
-\item{allow}{Data sources the page may switch to: any of \code{"bundled"},
-\code{"synthetic"} (and \code{"parquet"}, the folder given at launch). Use
-\code{character(0)} to hide the panel.}
+\item{uploads}{Let readers upload ADaM files?}
 
-\item{max_n}{Largest synthetic study the page may request.}
+\item{data_root}{Folder whose subfolders readers may load by path (also
+on a server). \code{NULL}: folders can only be loaded when the app runs on
+localhost.}
+
+\item{max_upload_mb}{Largest total upload, in MB.}
+
+\item{max_n}{Largest number of simulated patients readers may ask for
+(at most 1500).}
+
+\item{password}{Password to open the app (default \code{"health"}, option
+\code{lumen.story_password}); \code{NULL} or \code{""} for none. Checked on the server.
+Saved copies of the story keep it (as a hash).}
 
 \item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes}).}
 }
@@ -35,21 +57,27 @@ run_story(
 A \code{shiny.appobj}; it starts when printed (like \code{\link[=run_app]{run_app()}}).
 }
 \description{
-The story as a Shiny app. Compared with the HTML file it adds a "Study
-data" panel: pick the therapeutic area of the fictitious study
-(\code{\link[=story_profiles]{story_profiles()}}), switch to the bundled data or generate a brand-new
-synthetic study (number of patients, seed) live; the page re-animates with
-the new data. Every view can still be saved as a standalone HTML file from
-the page.
+The story as a Shiny app. Everything the HTML file does (the "Study setup"
+panel rebuilds fictitious studies in the browser in a moment), plus your
+own data: readers can upload ADaM files (parquet, sas7bdat, xpt, csv) or,
+when allowed, load a folder on the server. Every view can still be saved
+as a standalone HTML file from the page.
 }
 \details{
-For security, browsers can only request the sources listed in \code{allow};
-the parquet folder is fixed when the app is launched.
+For security, reading folders on the server is only offered when the app
+runs on the reader's own computer (localhost) or inside \code{data_root}.
+
+With a \code{password} (default \code{"health"}), the page first shows a simulated
+stand-in study, out of focus behind a password box; the server checks the
+password and only then sends the study (and accepts uploads or folders).
 }
 \examples{
 \dontrun{
 run_story()
-run_story(source = "synthetic", synthetic = list(N = 600, seed = 11))
-run_story(source = "parquet", parquet_dir = "path/to/adam", allow = "parquet")
+run_story(setup = story_setup("neurology", patients = 1234, simulate = TRUE))
+run_story(data_dir = "path/to/adam")
+run_story(data_root = "/data/studies", uploads = FALSE)
+run_story(password = "a-better-password")
+run_story(password = NULL) # no password
 }
 }

@@ -23,25 +23,35 @@ patient's record is one click away.
 
 ```r
 export_story_html("study-story.html")  # one self-contained HTML file: e-mail it, works offline
-run_story()                            # Shiny app: also generates new synthetic studies live
+run_story()                            # Shiny app: also upload your own ADaM files
 story_quarto("reports")                # Quarto document: add your commentary, render to HTML
+
+# your own study: a folder of ADaM files (parquet, sas7bdat, xpt or csv)
+export_story_html("study.html", data_dir = "path/to/adam")
 ```
 
-Same data pipeline as the teal app (bundled, synthetic or your own parquet
-ADaM files), same starting populations, statistics computed in the browser
-(Kaplan-Meier, Cox, log-rank, Wilson/Newcombe intervals) and checked against
-independent references. See `vignette("story")`.
+Every story has a **Study setup** panel, the same in the app, the Quarto
+report and the HTML file: choose a disease area (oncology, cardiology,
+neurology, immunology, infectious disease, metabolism) and reshape the
+fictitious study (20 to 1,500 patients, 2 to 4 treatment groups, allocation,
+countries, treatment effect, study and drug names), or load your own data. The
+study is rebuilt in the browser in a moment (about 0.2 s for 1,500 patients).
+The same options from R: `story_setup()`, e.g.
+`export_story_html("study.html", setup = story_setup("cardiology", patients = 612, arms = 4))`.
 
-For showcases, the synthetic data become one of six **fictitious studies**
-(oncology, cardiology, neurology, immunology, infectious disease, metabolism)
-with a realistic design (2 to 4 arms and allocation ratios, 7 to 12
-countries, disease-specific patients, event rates and follow-up) and showcase
-treatment effects:
-`export_story_html("study.html", profile = "cardiology")`, see `story_profiles()`.
+The story opens with a password box, the page out of focus behind it: the
+password is `"health"` unless you set another (`password = "..."`, option
+`lumen.story_password`; `NULL` for none). The Shiny app checks it on the
+server; in the HTML file and the Quarto document it is a courtesy lock (see
+`vignette("story")`).
+
+Same data pipeline as the teal app, same starting populations, statistics
+computed in the browser (Kaplan-Meier, Cox, log-rank, Wilson/Newcombe
+intervals) and checked against independent references. See `vignette("story")`.
 
 | | | |
 |---|---|---|
-| ![Journey (RESOLVE-RA, 4 arms)](man/figures/story-journey.png) | ![Efficacy (CARDIA-HF)](man/figures/story-efficacy.png) | ![Patient flow (NEUROVISTA-AD)](man/figures/story-safety.png) |
+| ![Journey (RESOLVE-RA, 4 arms)](man/figures/story-journey.png) | ![Efficacy (CARDIA-HF)](man/figures/story-efficacy.png) | ![Study setup](man/figures/story-setup.png) |
 
 ## Features
 
@@ -87,7 +97,7 @@ run_app(source = "parquet", parquet_dir = "path/to/adam")        # adsl.parquet,
 ```
 
 In RStudio you can also open `app.R` and press **Run App** (and
-`shiny::runApp("story.R")` starts the study story).
+`shiny::runApp("app_story.R")` starts the study story).
 
 After the app closes, the analysis datasets (`ADSL`, `ADAE`, ...) are available
 in the Global Environment. Without the app:

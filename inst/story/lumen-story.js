@@ -107,7 +107,13 @@
     PER: ['Peru', 'PE'], PHL: ['Philippines', 'PH'], POL: ['Poland', 'PL'], PRT: ['Portugal', 'PT'], ROU: ['Romania', 'RO'],
     RUS: ['Russia', 'RU'], SAU: ['Saudi Arabia', 'SA'], SGP: ['Singapore', 'SG'], SRB: ['Serbia', 'RS'], SWE: ['Sweden', 'SE'],
     THA: ['Thailand', 'TH'], TUR: ['Turkey', 'TR'], TWN: ['Taiwan', 'TW'], UKR: ['Ukraine', 'UA'], USA: ['United States', 'US'],
-    VNM: ['Vietnam', 'VN'], ZAF: ['South Africa', 'ZA']
+    VNM: ['Vietnam', 'VN'], ZAF: ['South Africa', 'ZA'],
+    ARE: ['United Arab Emirates', 'AE'], BGD: ['Bangladesh', 'BD'], CRI: ['Costa Rica', 'CR'], DOM: ['Dominican Republic', 'DO'],
+    ECU: ['Ecuador', 'EC'], EST: ['Estonia', 'EE'], ETH: ['Ethiopia', 'ET'], GEO: ['Georgia', 'GE'], GHA: ['Ghana', 'GH'],
+    GTM: ['Guatemala', 'GT'], HRV: ['Croatia', 'HR'], IDN: ['Indonesia', 'ID'], JOR: ['Jordan', 'JO'], KAZ: ['Kazakhstan', 'KZ'],
+    KWT: ['Kuwait', 'KW'], LBN: ['Lebanon', 'LB'], LKA: ['Sri Lanka', 'LK'], LTU: ['Lithuania', 'LT'], LVA: ['Latvia', 'LV'],
+    MAR: ['Morocco', 'MA'], MYS: ['Malaysia', 'MY'], PAN: ['Panama', 'PA'], QAT: ['Qatar', 'QA'], SVK: ['Slovakia', 'SK'],
+    SVN: ['Slovenia', 'SI'], TUN: ['Tunisia', 'TN'], UGA: ['Uganda', 'UG'], URY: ['Uruguay', 'UY']
   };
   function flag(iso2) {
     if (!iso2 || !/^[A-Z]{2}$/.test(iso2)) return '';
@@ -601,6 +607,502 @@
   }
 
   /* =========================================================================
+   * 3b. Study engine: simulated patients + fictitious study designs
+   *
+   * Everything that makes a fictitious study happens here, in the browser,
+   * so the Shiny app, the Quarto document and the HTML file offer the same
+   * Study setup and rebuild a study in a fraction of a second:
+   *   simulateBase(n, seed)   synthetic patients, shaped like random.cdisc.data
+   *                           (same layout as lumen::story_data())
+   *   buildStudy(base, setup) applies a disease-area profile (profiles.json):
+   *                           re-randomisation, countries, population, labels,
+   *                           event / response rates, disposition, showcase effects
+   * ======================================================================= */
+  var PROFILES = null;
+  var EFFECT_STRENGTH = { none: 0, weaker: 0.5, designed: 1, stronger: 1.5 };
+
+  function mulberry(seed) {
+    var st = (seed >>> 0) || 1;
+    return function () {
+      st = (st + 0x6D2B79F5) >>> 0;
+      var t = st;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function allocateCounts(w, n) { // largest remainder
+    var tot = sum(w), raw = w.map(function (x) { return x / tot * n; }), cnt = raw.map(Math.floor), left = n - sum(cnt);
+    raw.map(function (x, i) { return [x - cnt[i], i]; }).sort(function (a, b) { return b[0] - a[0]; })
+      .slice(0, left).forEach(function (p) { cnt[p[1]]++; });
+    return cnt;
+  }
+  function sig4(x) { return x == null || !isFinite(x) ? null : +Number(x).toPrecision(4); }
+
+  // ---- synthetic patients ---------------------------------------------------
+  function simulateBase(N, seed) {
+    var rnd = mulberry(seed || 2025);
+    var norm = function () { var u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+    var pick = function (w) { var t = sum(w), r = rnd() * t; for (var i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return i; } return w.length - 1; };
+    var expo = function (rate) { return -Math.log(1 - rnd()) / rate; };
+    var pois = function (lam) { var L = Math.exp(-lam), k = 0, p = 1; do { k++; p *= rnd(); } while (p > L); return k - 1; };
+    var i, j;
+    var arm = [], age = [], agegr = [], sex = [], race = [], country = [], region = [], s1 = [], s2 = [], b1 = [], b2 = [], ids = [];
+    var countryL = ['USA', 'DEU', 'JPN', 'BRA', 'GBR', 'CHN', 'FRA', 'CAN', 'ESP', 'AUS'];
+    var regionOf = ['North America', 'Europe', 'Asia-Pacific', 'Latin America', 'Europe', 'Asia-Pacific', 'Europe', 'North America', 'Europe', 'Asia-Pacific'];
+    var regionL = ['Asia-Pacific', 'Europe', 'Latin America', 'North America'];
+    for (i = 0; i < N; i++) {
+      var c = pick([14, 11, 10, 9, 9, 10, 9, 9, 10, 9]);
+      ids.push('AB12345-' + countryL[c] + '-' + String(i + 1).padStart(4, '0'));
+      arm.push(i % 3);
+      var a = Math.max(20, Math.round(36 + 8 * norm())); age.push(a); agegr.push(a < 45 ? 0 : 1);
+      sex.push(pick([54, 46])); race.push(pick([50, 20, 18, 8, 1, 1, 1, 1]));
+      country.push(c); region.push(regionL.indexOf(regionOf[c]));
+      s1.push(pick([1, 1, 1])); s2.push(pick([1, 1]));
+      b1.push(Math.round((2 + Math.abs(6 * norm())) * 100) / 100); b2.push(pick([1, 1, 1]));
+    }
+    for (i = N - 1; i > 0; i--) { j = Math.floor(rnd() * (i + 1)); var tmp = arm[i]; arm[i] = arm[j]; arm[j] = tmp; }
+    // time to event (days): no treatment effect, like random.cdisc.data; profiles add showcase effects
+    var tte = [['OS', 'Overall Survival', 1 / 900], ['PFS', 'Progression Free Survival', 1 / 420], ['EFS', 'Event Free Survival', 1 / 380],
+      ['CRSD', 'Duration of Confirmed Response by Investigator', 1 / 300]].map(function (p) {
+      var time = [], event = [];
+      for (var q = 0; q < N; q++) {
+        var frail = 1 + 0.15 * (b2[q] - 1) - 0.004 * (age[q] - 36), t = expo(p[2] * frail), cen = 200 + rnd() * 1600;
+        time.push(Math.round(Math.min(t, cen) * 100) / 100); event.push(t <= cen ? 1 : 0);
+      }
+      return { code: p[0], label: p[1], unit: 'DAYS', time: time, event: event };
+    });
+    var os = tte[0], eos = [], dcs = [], dth = [];
+    for (i = 0; i < N; i++) {
+      var died = os.event[i] === 1; dth.push(died ? 1 : 0);
+      if (died) { eos.push(1); dcs.push(1); } else { var e = pick([62, 20, 18]); eos.push(e); dcs.push(e === 1 ? [0, 2, 3, 4, 5, 6][pick([6, 4, 2, 2, 1, 4])] : null); }
+    }
+    var cats = ['CR', 'PR', 'SD', 'PD', 'NE'];
+    var rsp = [['BESRSPI', 'Best Confirmed Overall Response by Investigator'], ['INVET', 'Investigator End Of Induction Response']].map(function (p) {
+      return { code: p[0], label: p[1], cats: cats, responders: ['CR', 'PR'], values: arm.map(function () { return pick([18, 32, 26, 18, 6]); }) };
+    });
+    // adverse events (the decoded names of lumen::ae_dictionary())
+    var terms = ['Cerebrovascular accident', 'Diarrhoea', 'Fatigue', 'Headache', 'Hypersensitivity', 'Hypertension', 'Hypotension', 'Myocardial infarction', 'Nausea', 'Pneumonia'];
+    var socs = ['Cardiac disorders', 'Gastrointestinal disorders', 'General disorders and administration site conditions', 'Immune system disorders',
+      'Infections and infestations', 'Nervous system disorders', 'Vascular disorders'];
+    var termSoc = [5, 1, 2, 5, 3, 6, 6, 0, 1, 4], tw = [3, 9, 8, 9, 4, 6, 5, 2, 8, 5];
+    var ae = { subj: [], term: [], soc: [], terms: terms, socs: socs, term_soc: termSoc, grade: [], grade_scale: 'toxicity', ser: [], rel: [], withdrawn: [], day: [], end: [] };
+    for (i = 0; i < N; i++) {
+      var k = pois(2.6);
+      for (j = 0; j < k; j++) {
+        var tt = pick(tw), g = 1 + pick([40, 30, 18, 8, 2 + (tt === 7 || tt === 0 ? 6 : 0)]), d0 = Math.round(1 + rnd() * Math.min(700, os.time[i]));
+        ae.subj.push(i); ae.term.push(tt); ae.soc.push(termSoc[tt]); ae.grade.push(g);
+        ae.ser.push(g >= 4 || rnd() < 0.08 ? 1 : 0); ae.rel.push(rnd() < 0.35 ? 1 : 0); ae.withdrawn.push(g >= 3 && rnd() < 0.3 ? 1 : 0);
+        ae.day.push(d0); ae.end.push(d0 + Math.round(2 + rnd() * 40));
+      }
+    }
+    var visits = ['SCREENING', 'BASELINE', 'WEEK 1 DAY 8', 'WEEK 2 DAY 15', 'WEEK 3 DAY 22', 'WEEK 4 DAY 29', 'WEEK 5 DAY 36'];
+    var mk = function (code, label, unit, domain, mean, sd, lo, hi, vis, base) {
+      var out = { code: code, label: label, unit: unit, domain: domain, visits: vis, base: base, subj: [], visit: [], aval: [], chg: [], nr: lo != null ? [] : null, lo: lo, hi: hi };
+      for (var q = 0; q < N; q++) {
+        var indiv = mean + sd * norm(), bv = null;
+        for (var v = 0; v < vis.length; v++) {
+          if (rnd() < 0.04) continue;
+          var val = sig4(Math.max(mean * 0.05, indiv + 0.03 * Math.max(0, v - Math.max(0, base)) * sd + 0.45 * sd * norm()));
+          if (v === base) bv = val;
+          out.subj.push(q); out.visit.push(v); out.aval.push(val);
+          out.chg.push(base == null ? sig4(val - mean) : v >= base && bv != null ? sig4(val - bv) : null);
+          if (out.nr) out.nr.push(val < lo ? -1 : val > hi ? 1 : 0);
+        }
+      }
+      return out;
+    };
+    var meas = [
+      mk('ALT', 'Alanine Aminotransferase Measurement', 'U/L', 'Lab', 28, 9, 7, 40, visits, 1),
+      mk('CRP', 'C-Reactive Protein Measurement', 'mg/L', 'Lab', 6, 2.4, 0, 10, visits, 1),
+      mk('IGA', 'Immunoglobulin A Measurement', 'g/L', 'Lab', 2.6, 0.7, 0.8, 3.8, visits, 1),
+      mk('DIABP', 'Diastolic Blood Pressure', 'mmHg', 'Vital sign', 78, 9, 60, 90, visits, 1),
+      mk('PULSE', 'Pulse Rate', 'beats/min', 'Vital sign', 72, 10, 60, 100, visits, 1),
+      mk('SYSBP', 'Systolic Blood Pressure', 'mmHg', 'Vital sign', 122, 13, 90, 140, visits, 1),
+      mk('WEIGHT', 'Weight', 'kg', 'Vital sign', 68, 12, null, null, visits, 1),
+      mk('HR', 'Heart Rate', 'beats/min', 'ECG', 72, 10, 60, 100, visits, 1),
+      mk('QT', 'QT Duration', 'msec', 'ECG', 400, 22, 350, 450, visits, 1)];
+    var qv = ['WEEK 1 DAY 8', 'WEEK 2 DAY 15', 'WEEK 3 DAY 22'];
+    var qs = [['FKSI-FWB', 'FKSI-FWB Functional Well-Being', 18, 4], ['FKSI-TSE', 'FKSI-TSE Treatment Side Effects', 9, 3], ['BFIALL', 'BFI All Questions', 40, 9]]
+      .map(function (q) { var m = mk(q[0], q[1], null, 'Questionnaire', q[2], q[3], null, null, qv, null); m.base = null; return m; });
+    var cat = function (levels, values, label) { return { label: label, type: 'cat', levels: levels, values: values }; };
+    return {
+      meta: { schema: 1, study_id: 'AB12345', n: N, source: 'simulated', is_synthetic: true, simulated: { N: N, seed: seed },
+        filters: ['SEX', 'AGE', 'AGEGR1', 'RACE', 'REGION1', 'BMRKR2', 'STRATA1', 'STRATA2'],
+        subgroups: ['SEX', 'AGEGR1', 'RACE', 'REGION1', 'BMRKR2', 'STRATA1', 'STRATA2'],
+        roles: { age: 'AGE', agegr: 'AGEGR1', sex: 'SEX', race: 'RACE', country: 'COUNTRY', region: 'REGION1', status: 'EOSSTT', reason: 'DCSREAS', death: 'DTHFL' },
+        reference_arm: 'B: Placebo', primary_endpoint: 'OS', primary_response: 'BESRSPI', notes: {} },
+      arms: ['A: Drug X', 'B: Placebo', 'C: Combination'],
+      subjects: { id: ids, arm: arm, actarm: arm.slice(), saf: arm.map(function () { return 1; }), itt: arm.map(function () { return 1; }),
+        vars: {
+          AGE: { label: 'Age', type: 'num', values: age },
+          AGEGR1: cat(['<45', '>=45'], agegr, 'Age Group'),
+          SEX: cat(['F', 'M'], sex, 'Sex'),
+          RACE: cat(['ASIAN', 'BLACK OR AFRICAN AMERICAN', 'WHITE', 'AMERICAN INDIAN OR ALASKA NATIVE', 'MULTIPLE', 'NATIVE HAWAIIAN OR OTHER PACIFIC ISLANDER', 'OTHER', 'UNKNOWN'], race, 'Race'),
+          COUNTRY: cat(countryL, country, 'Country'),
+          REGION1: cat(regionL, region, 'Geographic Region 1'),
+          STRATA1: cat(['A', 'B', 'C'], s1, 'Stratification Factor 1'),
+          STRATA2: cat(['S1', 'S2'], s2, 'Stratification Factor 2'),
+          BMRKR1: { label: 'Continuous Level Biomarker 1', type: 'num', values: b1 },
+          BMRKR2: cat(['LOW', 'MEDIUM', 'HIGH'], b2, 'Categorical Level Biomarker 2'),
+          EOSSTT: cat(['COMPLETED', 'DISCONTINUED', 'ONGOING'], eos, 'End of Study Status'),
+          DCSREAS: cat(['ADVERSE EVENT', 'DEATH', 'LACK OF EFFICACY', 'PHYSICIAN DECISION', 'PROTOCOL VIOLATION', 'WITHDRAWAL BY PARENT/GUARDIAN', 'WITHDRAWAL BY SUBJECT'], dcs, 'Reason for Discontinuation from Study'),
+          DTHFL: cat(['N', 'Y'], dth, 'Subject Death Flag') } },
+      tte: tte, rsp: rsp, ae: ae, meas: meas, qs: qs
+    };
+  }
+
+  // ---- setup ------------------------------------------------------------------
+  // area: profile key, 'none' or 'auto'; source: 'simulated' or 'file'
+  function normalizeSetup(setup, base) {
+    setup = Object.assign({}, setup || {});
+    var fileHasPatients = base && base.subjects && arr(base.subjects.id).length > 0;
+    var fileSynthetic = !base || !base.meta || base.meta.is_synthetic !== false;
+    if (!setup.source) setup.source = fileHasPatients && !setup.simulate ? 'file' : 'simulated';
+    if (!fileHasPatients) setup.source = 'simulated';
+    // more patients than a synthetic file holds: they are simulated (real data are never padded)
+    if (setup.source === 'file' && fileSynthetic && +setup.patients > arr(base.subjects.id).length) setup.source = 'simulated';
+    var prof = function (k) { return PROFILES && PROFILES.profiles[k]; };
+    if (!setup.area || setup.area === 'auto') setup.area = setup.source === 'simulated' || fileSynthetic ? 'oncology' : 'none';
+    if (setup.area !== 'none' && !prof(setup.area)) setup.area = 'none';
+    if (setup.source === 'file' && !fileSynthetic) setup.area = 'none'; // real data are shown as they are
+    var p = prof(setup.area);
+    setup.arms = setup.arms ? clamp(Math.round(+setup.arms), 2, 4) : p ? p.default_arms : 3;
+    if (['design', 'equal', '2:1'].indexOf(setup.allocation) < 0) setup.allocation = 'design';
+    if (!EFFECT_STRENGTH.hasOwnProperty(setup.effect)) setup.effect = 'designed';
+    setup.countries = setup.countries === 'auto' || setup.countries == null || setup.countries === '' ? 'auto' : clamp(Math.round(+setup.countries) || 1, 1, 200);
+    setup.seed = isFinite(+setup.seed) && setup.seed !== '' && setup.seed != null ? Math.round(+setup.seed) : 20250101;
+    var nFile = fileHasPatients ? arr(base.subjects.id).length : null;
+    if (setup.source === 'simulated') setup.patients = clamp(Math.round(+setup.patients || (p ? p.patients : 387)), 20, 1500);
+    else setup.patients = setup.patients ? clamp(Math.round(+setup.patients), 20, nFile) : p ? Math.min(p.patients, nFile) : nFile;
+    ['drug', 'study_name'].forEach(function (f) { setup[f] = setup[f] ? String(setup[f]).trim().slice(0, 60) : ''; });
+    delete setup.simulate;
+    return setup;
+  }
+  function makeStudy(base, setup) {
+    setup = normalizeSetup(setup, base);
+    var t0 = performance.now();
+    var d = setup.source === 'simulated' ? simulateBase(setup.patients, setup.seed) : JSON.parse(JSON.stringify(base));
+    // page settings of the file (also for simulated patients): notes, theme, Shiny configuration, ...
+    if (setup.source === 'simulated' && base && base.meta) ['notes', 'teal_url', 'theme', 'mode', 'shiny', 'max_n', 'generated', 'version', 'filters', 'subgroups']
+      .forEach(function (f) { if (base.meta[f] != null && !(Array.isArray(base.meta[f]) && !base.meta[f].length && f !== 'notes')) d.meta[f] = base.meta[f]; });
+    if (setup.area !== 'none') d = buildStudy(d, setup);
+    if (base && base.meta && base.meta.keep_title && base.meta.title) { // a title given in R wins
+      d.meta.title = base.meta.title;
+      if (base.meta.subtitle) d.meta.subtitle = base.meta.subtitle;
+      if (d.meta.profile) d.meta.profile.title = base.meta.title;
+    }
+    if (setup.source === 'file' && setup.patients < arr(d.subjects.id).length) {
+      var r0 = mulberry(setup.seed ^ 0x5bd1e995), keep = range(arr(d.subjects.id).length);
+      for (var i = keep.length - 1; i > 0; i--) { var j = Math.floor(r0() * (i + 1)), t = keep[i]; keep[i] = keep[j]; keep[j] = t; }
+      subsetPayload(d, keep.slice(0, setup.patients).sort(function (a, b) { return a - b; }));
+    }
+    d.meta.setup = setup;
+    d.meta.build_ms = Math.round(performance.now() - t0);
+    return d;
+  }
+
+  function subsetPayload(d, keep) { // keep: sorted indices; 0-based codes renumbered everywhere
+    var code = new Array(arr(d.subjects.id).length).fill(null);
+    keep.forEach(function (i, j) { code[i] = j; });
+    var pickA = function (a) { return Array.isArray(a) ? keep.map(function (i) { return a[i]; }) : a; };
+    ['id', 'arm', 'actarm', 'saf', 'itt'].forEach(function (f) { d.subjects[f] = pickA(d.subjects[f]); });
+    Object.keys(d.subjects.vars || {}).forEach(function (v) { d.subjects.vars[v].values = pickA(arr(d.subjects.vars[v].values)); });
+    arr(d.tte).forEach(function (p) { p.time = pickA(arr(p.time)); p.event = pickA(arr(p.event)); });
+    arr(d.rsp).forEach(function (p) { p.values = pickA(arr(p.values)); });
+    var records = function (x, fields) {
+      var subj = arr(x.subj), rows = [];
+      subj.forEach(function (sj, i) { if (code[sj] != null) rows.push(i); });
+      fields.forEach(function (f) { if (Array.isArray(x[f])) { var a = x[f]; x[f] = rows.map(function (i) { return a[i]; }); } });
+      x.subj = rows.map(function (i) { return code[subj[i]]; });
+    };
+    if (d.ae) records(d.ae, ['term', 'soc', 'grade', 'ser', 'rel', 'withdrawn', 'day', 'end']);
+    arr(d.meas).concat(arr(d.qs)).forEach(function (p) { records(p, ['visit', 'aval', 'chg', 'nr']); });
+    d.meta.n = keep.length;
+  }
+
+  // ---- fictitious study ---------------------------------------------------------
+  function buildStudy(d, setup) {
+    var prof = PROFILES.profiles[setup.area], S = PROFILES;
+    var runif = mulberry((setup.seed ^ 0x2545F491) >>> 0);
+    var shuffle = function (a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(runif() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+    var pickN = function (ix, m) { return shuffle(ix.slice()).slice(0, Math.max(0, Math.min(ix.length, Math.round(m)))); };
+    var g = EFFECT_STRENGTH[setup.effect];
+    var i, j;
+    ['id', 'arm', 'actarm', 'saf', 'itt'].forEach(function (f) { d.subjects[f] = arr(d.subjects[f]); });
+
+    // trial size (file data: a random subset)
+    var n0 = d.subjects.id.length;
+    if (setup.patients < n0) subsetPayload(d, pickN(range(n0), setup.patients).sort(function (a, b) { return a - b; }));
+    var n = d.subjects.id.length;
+
+    // arms: the setup's number of arms in rank order; ratios; effects borrowed through like/strength
+    var arms = prof.arms.filter(function (a) { return a.rank <= setup.arms; });
+    var keys = arms.map(function (a) { return a.key; });
+    var ratio = arms.map(function (a) { return setup.allocation === 'equal' ? 1 : setup.allocation === '2:1' ? (a.key === prof.reference ? 1 : 2) : (a.ratio || 1); });
+    var byKey = {}; prof.arms.forEach(function (a) { byKey[a.key] = a; });
+    var eff = function (spec, key, kind) { // effect of an arm, scaled by the setup's treatment effect
+      if (!spec) return null;
+      var a = byKey[key], v = spec[key], st = 1;
+      if (v == null && a && a.like && spec[a.like] != null) { v = spec[a.like]; st = a.strength; }
+      if (v == null) return null;
+      st *= g;
+      if (kind === 'k') return Math.pow(v, st);
+      return v * st;
+    };
+    var strata = d.subjects.vars.STRATA1 ? arr(d.subjects.vars.STRATA1.values).map(function (v) { return v == null ? -1 : v; }) : new Array(n).fill(0);
+    var arm = new Array(n).fill(0);
+    Array.from(new Set(strata)).forEach(function (st) {
+      var ix = shuffle(range(n).filter(function (q) { return strata[q] === st; }));
+      var perm = shuffle(range(keys.length)), cnt = allocateCounts(perm.map(function (q) { return ratio[q]; }), ix.length), k = 0;
+      perm.forEach(function (a, q) { for (var c = 0; c < cnt[q]; c++) arm[ix[k++]] = a; });
+    });
+    var rename = drugRenamer(prof.drug, setup.drug);
+    d.arms = arms.map(function (a) { return rename(a.label); });
+    d.arm_short = arms.map(function (a) { return rename(a.short); });
+    d.arm_colors = arms.map(function (a) { return a.color || null; });
+    d.subjects.arm = arm; d.subjects.actarm = arm.slice();
+    var key = arm.map(function (a) { return keys[a]; });
+
+    // countries: about one per 10 patients (or the setup's number), core countries first
+    var nCountry = setup.countries === 'auto' ? Math.ceil(n / 10) + Math.floor(runif() * 3) : setup.countries;
+    var countries = chooseCountries(prof, Math.max(1, Math.min(n, nCountry)));
+    var core = Object.keys(prof.countries), coreMin = Math.min.apply(null, core.map(function (c) { return prof.countries[c]; }));
+    var w = countries.map(function (c, q) { return prof.countries[c] != null ? prof.countries[c] : coreMin * 0.85 * Math.pow(0.95, q - core.length); });
+    var cnt = allocateCounts(w, n);
+    for (i = 0; i < cnt.length; i++) if (!cnt[i]) { var big = cnt.indexOf(Math.max.apply(null, cnt)); cnt[big]--; cnt[i]++; }
+    var order = shuffle(range(n)), country = new Array(n), k2 = 0;
+    countries.forEach(function (c, q) { for (var z = 0; z < cnt[q]; z++) country[order[k2++]] = c; });
+    var region = country.map(function (c) { return S.regions[c]; }), rlev = Array.from(new Set(region)).sort();
+    d.subjects.vars.COUNTRY = { label: 'Country', type: 'cat', levels: countries, values: country.map(function (c) { return countries.indexOf(c); }) };
+    d.subjects.vars.REGION1 = { label: 'Region', type: 'cat', levels: rlev, values: region.map(function (r) { return rlev.indexOf(r); }) };
+    var known = ['WHITE', 'BLACK OR AFRICAN AMERICAN', 'ASIAN', 'AMERICAN INDIAN OR ALASKA NATIVE', 'MULTIPLE', 'NATIVE HAWAIIAN OR OTHER PACIFIC ISLANDER', 'OTHER', 'UNKNOWN'];
+    var pickW = function (wt) { var ks = Object.keys(wt), tot = sum(ks.map(function (x) { return wt[x]; })), u = runif() * tot; for (var q = 0; q < ks.length; q++) { u -= wt[ks[q]]; if (u <= 0) return ks[q]; } return ks[ks.length - 1]; };
+    var race = country.map(function (c, q) { return pickW(S.race.countries[c] || S.race.regions[region[q]]); });
+    var rl = known.filter(function (r) { return race.indexOf(r) >= 0; });
+    d.subjects.vars.RACE = { label: 'Race', type: 'cat', levels: rl, values: race.map(function (r) { return rl.indexOf(r); }) };
+    if (d.subjects.vars.ETHNIC) d.subjects.vars.ETHNIC = { label: d.subjects.vars.ETHNIC.label, type: 'cat', levels: ['HISPANIC OR LATINO', 'NOT HISPANIC OR LATINO', 'NOT REPORTED'],
+      values: region.map(function (r) { var p = S.hispanic[r] != null ? S.hispanic[r] : 0.02, u = runif(); return u < p ? 0 : u < p + 0.02 ? 2 : 1; }) };
+    d.subjects.id = country.map(function (c, q) { return prof.id_prefix + '-' + c + '-' + String(q + 1).padStart(4, '0'); });
+
+    // population
+    var pop = prof.population || {};
+    if (pop.age && d.subjects.vars.AGE) {
+      var ages = arr(d.subjects.vars.AGE.values), v = ages.filter(isNum), m = sum(v) / v.length;
+      var sd = Math.sqrt(sum(v.map(function (x) { return (x - m) * (x - m); })) / Math.max(1, v.length - 1)) || 1;
+      d.subjects.vars.AGE.values = ages.map(function (x) { return isNum(x) ? Math.round(Math.min(pop.age.max, Math.max(pop.age.min, pop.age.mean + (x - m) / sd * pop.age.sd))) : null; });
+      if (pop.age_cut) d.subjects.vars.AGEGR1 = { label: 'Age Group', type: 'cat', levels: ['<' + pop.age_cut, '>=' + pop.age_cut],
+        values: d.subjects.vars.AGE.values.map(function (x) { return x == null ? null : x >= pop.age_cut ? 1 : 0; }) };
+    }
+    if (pop.female != null && d.subjects.vars.SEX) {
+      var fem = new Set(pickN(range(n), pop.female * n));
+      d.subjects.vars.SEX = { label: d.subjects.vars.SEX.label, type: 'cat', levels: ['F', 'M'], values: range(n).map(function (q) { return fem.has(q) ? 0 : 1; }) };
+    }
+    Object.keys(prof.vars).forEach(function (vn) {
+      var spec = prof.vars[vn], x = d.subjects.vars[vn]; if (!x) return;
+      x.display_label = spec.label;
+      if (x.type === 'cat' && spec.levels && spec.levels.length === arr(x.levels).length) { x.levels = spec.levels.slice(); x.display = spec.levels.slice(); }
+      else if (x.type === 'num' && spec.scale != null) x.values = arr(x.values).map(function (y) { return isNum(y) ? sig4(y * spec.scale + (spec.shift || 0)) : null; });
+    });
+    delete d.subjects.vars.DTHFL; delete d.subjects.vars.DTHCAT;
+
+    // trial duration
+    var scale = prof.time_scale == null ? 1 : prof.time_scale;
+    if (scale !== 1) {
+      arr(d.tte).forEach(function (p) { p.time = arr(p.time).map(function (t) { return isNum(t) ? Math.round(t * scale * 100) / 100 : null; }); });
+      if (d.ae) ['day', 'end'].forEach(function (f) { if (Array.isArray(d.ae[f])) d.ae[f] = d.ae[f].map(function (x) { return isNum(x) ? Math.round(x * scale) : null; }); });
+    }
+
+    // endpoints: realistic event rate, then effects (k > 1: hazard ratio about 1/k; k < 1: harm)
+    var followUp = function (t, pool) {
+      var lo = 0, hi = pool.length; while (lo < hi) { var mid = (lo + hi) >> 1; if (pool[mid] < t) lo = mid + 1; else hi = mid; }
+      var later = pool.length - lo;
+      return later > 0 ? pool[Math.min(pool.length - 1, lo + Math.max(1, Math.ceil(runif() * later)) - 1)] : t;
+    };
+    d.tte = arr(d.tte);
+    d.tte.forEach(function (p) {
+      var spec = prof.tte[p.code]; if (!spec) return;
+      p.label = spec.label || p.label;
+      p.text = { name: spec.name, short: spec.short, event: spec.event, headline: spec.headline || spec.event, alive: spec.alive, died: spec.died };
+      p.time = arr(p.time); p.event = arr(p.event);
+      var ok = p.time.map(function (t, q) { return isNum(t) && p.event[q] != null; });
+      var rows = function (a, ev) { var out = []; for (var q = 0; q < n; q++) if (ok[q] && key[q] === a && (ev == null || p.event[q] === ev)) out.push(q); return out; };
+      var censorLater = function (ix, pool) { ix.forEach(function (q) { p.time[q] = Math.round(followUp(p.time[q], pool) * 100) / 100; p.event[q] = 0; }); };
+      var pool0 = function () { return p.time.filter(function (t, q) { return ok[q] && p.event[q] === 0; }).sort(function (a, b) { return a - b; }); };
+      if (spec.rate != null) {
+        var nOk = ok.filter(Boolean).length, obs = p.event.filter(function (e, q) { return ok[q] && e === 1; }).length / Math.max(1, nOk);
+        if (obs > spec.rate) { var pl = pool0(); keys.forEach(function (a) { var ev = rows(a, 1); censorLater(pickN(ev, ev.length * (1 - spec.rate / obs)), pl); }); }
+      }
+      var pool = pool0();
+      keys.forEach(function (a) {
+        var k = eff(spec.effect, a, 'k'); if (k == null || k === 1) return;
+        var ev = rows(a, 1);
+        if (k > 1 && pool.length) censorLater(pickN(ev, ev.length * (1 - 1 / k)), pool);
+        else if (k < 1) pickN(rows(a, 0), ev.length * (1 / k - 1)).forEach(function (q) { p.time[q] = Math.round(p.time[q] * (0.1 + 0.9 * runif()) * 100) / 100; p.event[q] = 1; });
+      });
+    });
+
+    // disposition
+    var dsp = prof.disposition, st = d.subjects.vars.EOSSTT;
+    if (dsp && st) {
+      var status = new Array(n).fill(null), reason = new Array(n).fill(null);
+      var drawReason = function (q) { // reason weights, multiplied by arm factors (scaled by the treatment effect)
+        var wt = Object.assign({}, dsp.reasons);
+        Object.keys(dsp.arm_factor || {}).forEach(function (r) {
+          var spec = dsp.arm_factor[r], a = byKey[key[q]], f = spec[key[q]], s0 = 1;
+          if (f == null && a && a.like && spec[a.like] != null) { f = spec[a.like]; s0 = a.strength; }
+          if (wt[r] != null && f != null) wt[r] *= Math.max(0.05, 1 + (f - 1) * s0 * g);
+        });
+        return pickW(wt);
+      };
+      var ep = d.tte.filter(function (p) { return p.code === dsp.endpoint; })[0];
+      if (ep) ep.event.forEach(function (e, q) { if (e === 1) { status[q] = 'DISCONTINUED'; reason[q] = dsp.endpoint_reason || drawReason(q); } });
+      for (i = 0; i < n; i++) if (status[i] == null) status[i] = pickW(dsp.status);
+      for (i = 0; i < n; i++) if (status[i] === 'DISCONTINUED' && reason[i] == null) reason[i] = drawReason(i);
+      var ls = ['COMPLETED', 'ONGOING', 'DISCONTINUED'].filter(function (x) { return status.indexOf(x) >= 0; });
+      var lr = [dsp.endpoint_reason].concat(Object.keys(dsp.reasons)).filter(function (x, q, a) { return x && a.indexOf(x) === q && reason.indexOf(x) >= 0; });
+      d.subjects.vars.EOSSTT = { label: st.label, type: 'cat', levels: ls, values: status.map(function (x) { return ls.indexOf(x); }) };
+      d.subjects.vars.DCSREAS = { label: (d.subjects.vars.DCSREAS || {}).label || 'Reason for Discontinuation from Study', type: 'cat', levels: lr,
+        values: reason.map(function (x) { return x == null ? null : lr.indexOf(x); }) };
+    }
+
+    // response: placebo-level rate, then effects
+    d.rsp = arr(d.rsp);
+    d.rsp.forEach(function (p) {
+      var spec = prof.rsp[p.code]; if (!spec) return;
+      ['name', 'kicker', 'title', 'sub', 'responded', 'journey'].forEach(function (f) { if (spec[f] != null) p[f] = spec[f]; });
+      p.cats = arr(p.cats); p.values = arr(p.values);
+      if (p.cats.indexOf('PR') >= 0 && p.cats.indexOf('SD') >= 0) {
+        ['CR', 'PD'].forEach(function (c) { if (p.cats.indexOf(c) < 0) p.cats.push(c); });
+        var isR = function (v) { return v != null && (p.cats[v] === 'CR' || p.cats[v] === 'PR'); };
+        var rowsA = function (a) { var out = []; for (var q = 0; q < n; q++) if (key[q] === a && p.values[q] != null) out.push(q); return out; };
+        if (spec.rate != null) {
+          var valid = p.values.filter(function (v) { return v != null; }), obs = valid.filter(isR).length / Math.max(1, valid.length);
+          keys.forEach(function (a) {
+            var r = rowsA(a);
+            if (obs > spec.rate) { var rs = r.filter(function (q) { return isR(p.values[q]); }); pickN(rs, rs.length * (1 - spec.rate / obs)).forEach(function (q) { p.values[q] = p.cats.indexOf('SD'); }); }
+            else if (obs < spec.rate && obs < 1) {
+              var non = r.filter(function (q) { return p.cats[p.values[q]] === 'SD' || p.cats[p.values[q]] === 'PD'; });
+              pickN(non, r.length * (spec.rate - obs) / (1 - obs)).forEach(function (q) { p.values[q] = p.cats.indexOf('PR'); });
+            }
+          });
+        }
+        var step = { CR: 'PR', PR: 'SD', SD: 'PD' };
+        keys.forEach(function (a) {
+          var e = eff(spec.effect, a, 'share'); if (!e) return;
+          var r = rowsA(a), chosen = pickN(r, r.length * Math.min(0.95, Math.abs(e))), promote = new Set(pickN(chosen, chosen.length / 3));
+          chosen.forEach(function (q) {
+            var c = p.cats[p.values[q]], nc = c;
+            if (e > 0) nc = c === 'PD' || c === 'SD' ? 'PR' : c === 'PR' && promote.has(q) ? 'CR' : c;
+            else nc = step[c] || c;
+            p.values[q] = p.cats.indexOf(nc);
+          });
+        });
+        p.responders = p.cats.filter(function (c) { return c === 'CR' || c === 'PR'; });
+      }
+      if (spec.labels) p.labels = p.cats.map(function (c) { return spec.labels[c] || c; });
+    });
+
+    // adverse events: fewer events of a term in some arms, then relabel terms and body systems
+    var ae = d.ae, aspec = prof.ae;
+    if (ae && aspec) {
+      ['subj', 'term', 'soc', 'grade', 'ser', 'rel', 'withdrawn', 'day', 'end'].forEach(function (f) { if (ae[f] != null) ae[f] = arr(ae[f]); });
+      ae.terms = arr(ae.terms); ae.socs = arr(ae.socs); ae.term_soc = arr(ae.term_soc);
+      var keepAE = ae.subj.map(function () { return true; });
+      aspec.effects.forEach(function (e) {
+        var code = ae.terms.indexOf(e.term); if (code < 0) return;
+        var rws = []; ae.term.forEach(function (t, q) { if (t === code) rws.push(q); });
+        var pats = Array.from(new Set(rws.map(function (q) { return ae.subj[q]; }))), gone = new Set();
+        keys.forEach(function (a) {
+          // drop share: the arm's own value, or interpolated between the reference arm and the arm it is like
+          var q = e.drop[a], ar = byKey[a];
+          if (q == null && ar.like) q = (e.drop[prof.reference] || 0) * (1 - ar.strength) + (e.drop[ar.like] || 0) * ar.strength;
+          if (q == null) return;
+          q = Math.min(0.95, Math.max(0, q * g));
+          var mine = pats.filter(function (sj) { return key[sj] === a; });
+          pickN(mine, mine.length * q).forEach(function (sj) { gone.add(sj); });
+        });
+        rws.forEach(function (q) { if (gone.has(ae.subj[q])) keepAE[q] = false; });
+      });
+      ['subj', 'term', 'soc', 'grade', 'ser', 'rel', 'withdrawn', 'day', 'end'].forEach(function (f) { if (Array.isArray(ae[f])) ae[f] = ae[f].filter(function (x, q) { return keepAE[q]; }); });
+      var newTerm = ae.terms.map(function (t) { return aspec.terms[t] ? aspec.terms[t][0] : t; });
+      var newSoc = ae.terms.map(function (t, q) { return aspec.terms[t] ? aspec.terms[t][1] : ae.socs[ae.term_soc[q]]; });
+      var terms = Array.from(new Set(newTerm)).sort(), socs = Array.from(new Set(newSoc)).sort(), rec = ae.term.map(function (t) { return newTerm[t]; });
+      ae.terms = terms; ae.socs = socs;
+      ae.term = rec.map(function (t) { return terms.indexOf(t); });
+      ae.soc = rec.map(function (t) { return socs.indexOf(newSoc[newTerm.indexOf(t)]); });
+      ae.term_soc = terms.map(function (t) { return socs.indexOf(newSoc[newTerm.indexOf(t)]); });
+    }
+
+    // measurements: effect growing to the last visit ('mult': relative, 'add': points)
+    var ramp = function (p, spec, type) {
+      if (!spec || !spec.effect) return;
+      var nv = arr(p.visits).length, base = p.base == null ? -1 : p.base, subj = arr(p.subj), visit = arr(p.visit);
+      p.aval = arr(p.aval); p.chg = arr(p.chg); if (p.nr) p.nr = arr(p.nr);
+      subj.forEach(function (sj, q) {
+        var f = eff(spec.effect, key[sj], 'value') || 0, wv = nv - 1 > base ? Math.max(0, (visit[q] - base) / (nv - 1 - base)) : 0, a = p.aval[q];
+        if (!f || !wv || !isNum(a)) return;
+        var nw = type === 'mult' ? a * (1 + f * wv) : a + f * wv;
+        if (isNum(p.chg[q])) p.chg[q] = sig4(p.chg[q] + nw - a);
+        p.aval[q] = sig4(nw);
+        if (p.nr && p.lo != null && p.hi != null) p.nr[q] = nw < p.lo ? -1 : nw > p.hi ? 1 : 0;
+      });
+    };
+    d.meas = arr(d.meas); d.qs = arr(d.qs);
+    d.meas.forEach(function (p) { ramp(p, prof.meas[p.code], 'mult'); });
+    if (d.qs.some(function (p) { return prof.qs[p.code]; })) {
+      d.qs = d.qs.filter(function (p) { return prof.qs[p.code]; });
+      d.qs.forEach(function (p) { p.label = prof.qs[p.code].label; ramp(p, prof.qs[p.code], 'add'); });
+    }
+
+    // study description
+    var label = function (k) { return d.arms[keys.indexOf(k)]; };
+    var ratioText = ratio.join(':');
+    var design = String(prof.design).replace(/Randomised [0-9:]+/, 'Randomised ' + ratioText);
+    if (setup.arms !== prof.default_arms) design = design.replace(/, dose-ranging/, '');
+    var title = setup.study_name || prof.title;
+    d.meta.study_id = prof.study_id;
+    d.meta.profile = { key: setup.area, area: prof.area, disease: prof.disease, phase: prof.phase, design: design, allocation: ratioText,
+      title: title, subtitle: rename(prof.subtitle), drug: setup.drug || prof.drug,
+      reference_arm: label(prof.reference), focus_arm: label(prof.focus), n_countries: countries.length,
+      showcase: g === 0 ? ['No treatment effects were added: the treatments do not differ, apart from chance.'] :
+        prof.showcase.map(rename).concat(g !== 1 ? ['Treatment effects were made ' + (g > 1 ? 'stronger' : 'weaker') + ' than designed (Study setup).'] : []) };
+    Object.assign(d.meta, { reference_arm: label(prof.reference), focus_arm: label(prof.focus), title: title, subtitle: rename(prof.subtitle),
+      primary_endpoint: prof.primary_endpoint, primary_response: prof.primary_response, n: n });
+    d.meta.roles = Object.assign({}, d.meta.roles, { country: 'COUNTRY', region: 'REGION1', agegr: 'AGEGR1', sex: 'SEX', age: 'AGE', race: 'RACE' });
+    delete d.meta.roles.death;
+    d.tte.sort(function (a, b) { return (a.code === prof.primary_endpoint ? -1 : 0) - (b.code === prof.primary_endpoint ? -1 : 0); });
+    return d;
+  }
+
+  // countries: the profile's core countries, then the pool by region (weighted round-robin)
+  function chooseCountries(prof, count) {
+    var core = Object.keys(prof.countries);
+    if (count <= core.length) return core.slice(0, count);
+    var out = core.slice(), queues = {}, turn = [3, 2, 2, 1, 1];
+    prof.extend.forEach(function (r) { queues[r] = arr(PROFILES.pool[r]).filter(function (c) { return out.indexOf(c) < 0; }); });
+    while (out.length < count) {
+      var added = false;
+      prof.extend.forEach(function (r, q) {
+        for (var t = 0; t < turn[q] && out.length < count && queues[r].length; t++) { out.push(queues[r].shift()); added = true; }
+      });
+      if (!added) break;
+    }
+    return out;
+  }
+  function drugRenamer(from, to) {
+    if (!to || !from || to === from) return function (x) { return x; };
+    var code = /[0-9]/.test(to) || to === to.toUpperCase();
+    var lower = code ? to : to.charAt(0).toLowerCase() + to.slice(1), upper = code ? to : to.charAt(0).toUpperCase() + to.slice(1);
+    var abbrev = new RegExp('\\b(' + from.slice(0, 4) + '[a-z]{0,3})\\b', 'g');
+    return function (x) {
+      if (x == null) return x;
+      return String(x).replace(new RegExp(from, 'g'), upper).replace(new RegExp(from.toLowerCase(), 'g'), lower)
+        .replace(abbrev, function (w) { return from.indexOf(w) === 0 && w.length >= 4 ? upper : w; });
+    };
+  }
+
+  /* =========================================================================
    * 4. State, views, UI controls
    * ======================================================================= */
   var D = null, root = null, state = null, views = [], cleanups = [], visibleObs = null, quiet = false;
@@ -699,18 +1201,36 @@
   function armColor(i) { return D.arms[i] ? D.arms[i].color : COMPARATOR_COLOR; }
 
   // Share links: state in the URL hash ----------------------------------------
-  function encodeState() {
+  var SETUP_KEYS = { area: 'a', source: 'src', patients: 'n', arms: 'k', allocation: 'al', countries: 'co', effect: 'ef', seed: 'sd', drug: 'dr', study_name: 'sn' };
+  function setupDiffers() { // is the study different from the one the file was made with?
+    var a = normalizeSetup(currentSetup(), BASE), b = normalizeSetup(BASE && BASE.meta && BASE.meta.setup || {}, BASE);
+    return Object.keys(SETUP_KEYS).some(function (k) { return String(a[k]) !== String(b[k]); });
+  }
+  function encodeState(withSetup) {
     var f = {};
     Object.keys(state.filters).forEach(function (k) {
       var x = state.filters[k];
       f[k] = x.type === 'cat' ? Object.keys(x.set).map(Number) : [x.min, x.max];
     });
     var o = { f: f, r: state.ref, c: state.focus, e: state.endpoint, p: state.rsp };
+    if (withSetup || setupDiffers()) {
+      var st = currentSetup(), cs = {};
+      Object.keys(SETUP_KEYS).forEach(function (k) { if (st[k] != null && st[k] !== '') cs[SETUP_KEYS[k]] = st[k]; });
+      o.s = cs;
+    }
     try { return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/=+$/, ''); } catch (e) { return ''; }
   }
+  // -> { state: view state (needs D), setup: study setup or null }
   function decodeState(str) {
-    try {
-      var o = JSON.parse(decodeURIComponent(escape(atob(str)))), out = {};
+    var o;
+    try { o = JSON.parse(decodeURIComponent(escape(atob(str)))); } catch (e) { return { state: {}, setup: null }; }
+    var setup = null;
+    if (o.s && typeof o.s === 'object') {
+      setup = {};
+      Object.keys(SETUP_KEYS).forEach(function (k) { if (o.s[SETUP_KEYS[k]] != null) setup[k] = o.s[SETUP_KEYS[k]]; });
+    }
+    var out = {};
+    if (D) {
       if (o.f) {
         out.filters = {};
         Object.keys(o.f).forEach(function (k) {
@@ -723,17 +1243,17 @@
       if (D.arms[o.c]) out.focus = o.c;
       if (D.tteBy[o.e]) out.endpoint = o.e;
       if (D.rspBy[o.p]) out.rsp = o.p;
-      return out;
-    } catch (e) { return {}; }
+    }
+    return { state: out, setup: setup };
   }
   var syncHash = debounce(function () {
     if (!state || !history.replaceState) return;
     var base = location.href.replace(/#.*$/, '');
     var dflt = !hasFilters() && state.ref === D.ref && state.endpoint === D.primaryTTE && state.rsp === D.primaryRSP &&
-      state.focus === initialState().focus;
+      state.focus === initialState().focus && !setupDiffers();
     try { history.replaceState(null, '', dflt ? base : base + '#lumen=' + encodeState()); } catch (e) { /* sandboxed */ }
   }, 250);
-  function shareLink() { return location.href.replace(/#.*$/, '') + '#lumen=' + encodeState(); }
+  function shareLink() { return location.href.replace(/#.*$/, '') + '#lumen=' + encodeState(true); }
 
   // UI controls --------------------------------------------------------------
   function segmented(options, value, onChange, attrs) {
@@ -797,8 +1317,16 @@
   function tipRow(color, label, value) {
     return '<div class="ls-tip-row"><i style="background:' + color + '"></i><span>' + esc(label) + '</span><b>' + esc(value) + '</b></div>';
   }
+  // mouse moves and touches (a touch shows the read-out; scrolling still works)
+  function onPoint(el, fn) {
+    el.addEventListener('mousemove', fn);
+    var touch = function (e) { var p = e.touches && e.touches[0]; if (p) fn({ clientX: p.clientX, clientY: p.clientY, target: e.target }); };
+    el.addEventListener('touchstart', touch, { passive: true });
+    el.addEventListener('touchmove', touch, { passive: true });
+    el.addEventListener('touchend', function () { setTimeout(function () { el.dispatchEvent(new Event('mouseleave')); }, 2200); }, { passive: true });
+  }
   function hoverTip(el, fn) {
-    el.addEventListener('mousemove', function (e) { var c = fn(e); if (c) showTip(c, e.clientX, e.clientY); else hideTip(); });
+    onPoint(el, function (e) { var c = fn(e); if (c) showTip(c, e.clientX, e.clientY); else hideTip(); });
     el.addEventListener('mouseleave', hideTip);
   }
 
@@ -951,7 +1479,7 @@
       svg.appendChild(guide); dots.forEach(function (d) { svg.appendChild(d); });
       var hit = s('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: plotH - m.t - m.b, fill: 'transparent' });
       svg.appendChild(hit);
-      hit.addEventListener('mousemove', function (e) {
+      onPoint(hit, function (e) {
         var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * (W / r.width), t = clamp(x.invert(px), 0, tmax);
         guide.setAttribute('x1', x(t)); guide.setAttribute('x2', x(t)); guide.setAttribute('opacity', 1);
         var html = '<div class="ls-tip-title">At ' + fmt.num(t, 1) + ' months</div>';
@@ -1017,7 +1545,7 @@
     });
     var hit = s('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' });
     svg.appendChild(hit);
-    hit.addEventListener('mousemove', function (e) {
+    onPoint(hit, function (e) {
       var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * (W / r.width), best = 0, bd = Infinity;
       for (var i = 0; i < nv; i++) { var dd = Math.abs(xv(i) - px); if (dd < bd) { bd = dd; best = i; } }
       var html = '<div class="ls-tip-title">' + esc(o.visits[best]) + '</div>';
@@ -1068,7 +1596,7 @@
       var d = 'M' + x0 + ',' + y0 + 'C' + mx + ',' + y0 + ' ' + mx + ',' + y1 + ' ' + x1 + ',' + y1 +
         'V' + (y1 + th) + 'C' + mx + ',' + (y1 + th) + ' ' + mx + ',' + (y0 + th) + ' ' + x0 + ',' + (y0 + th) + 'Z';
       var p = s('path', { d: d, fill: l.color, 'class': 'ls-sankey-link' });
-      p.addEventListener('mousemove', function (e) {
+      onPoint(p, function (e) {
         showTip('<div class="ls-tip-title">' + esc(a.nd.label) + ' \u2192 ' + esc(b.nd.label) + '</div>' +
           tipRow(l.color, 'Patients', fmt.int(l.value) + ' (' + fmt.pct(l.value / a.nd.value) + ' of ' + esc(a.nd.label) + ')'), e.clientX, e.clientY);
       });
@@ -1211,17 +1739,19 @@
       onclick: function () { setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); } },
       h('span', { 'class': 'ls-i-theme' }));
     var saveBtn = h('button', { type: 'button', 'class': 'ls-pill-btn', title: 'Download this story as a single HTML file', onclick: saveStandalone }, 'Save');
-    var dataBtn = D.meta.mode === 'shiny' && window.Shiny && D.meta.shiny && arr(D.meta.shiny.allow).length ?
-      h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: openDataPanel }, 'Study data') : null;
+    var setupBtn = PROFILES ? h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent ls-setup-btn', title: 'Change the disease area, patients, arms, countries \u2014 or load your own data',
+      onclick: function () { openSetup(); } }, h('span', { 'class': 'ls-i-gear', 'aria-hidden': 'true' }), h('span', null, 'Study setup')) : null;
+    var menuBtn = h('button', { type: 'button', 'class': 'ls-icon-btn ls-menu-btn', 'aria-label': 'Menu', onclick: function () { openMenu(links); } }, h('span', { 'class': 'ls-i-menu' }));
     var nav = h('nav', { 'class': 'ls-nav', 'aria-label': 'Story chapters' },
       h('div', { 'class': 'ls-nav-inner' },
         h('a', { 'class': 'ls-brand', href: '#ls-top', onclick: function (e) { e.preventDefault(); scrollToId('ls-top'); } },
           h('span', { 'class': 'ls-logo', 'aria-hidden': 'true' }), h('span', null, D.meta.study_id || 'Study')),
         h('div', { 'class': 'ls-nav-links' }, links),
         h('div', { 'class': 'ls-nav-actions' },
-          D.profile ? h('span', { 'class': 'ls-badge', title: 'A fictitious study built on synthetic data, with treatment effects added for demonstration' }, 'Fictitious study') :
+          D.profile ? h('button', { type: 'button', 'class': 'ls-badge', title: 'A fictitious study built on synthetic data, with treatment effects added for demonstration. Click to change it.',
+            onclick: function () { openSetup(); } }, 'Fictitious study') :
             D.meta.is_synthetic ? h('span', { 'class': 'ls-badge', title: 'Synthetic data: for demonstration only' }, 'Synthetic data') : null,
-          dataBtn, saveBtn, themeBtn)));
+          setupBtn, saveBtn, themeBtn, menuBtn)));
     var progress = h('div', { 'class': 'ls-progress' }, h('span'));
     // scroll spy + progress
     var onScroll = function () {
@@ -1236,6 +1766,18 @@
     cleanups.push(function () { window.removeEventListener('scroll', onScroll); });
     setTimeout(onScroll, 50);
     return [progress, nav];
+  }
+  function openMenu(links) {
+    var body = h('div', { 'class': 'ls-menu' },
+      h('div', { 'class': 'ls-menu-links' }, [['ls-top', 'Top']].concat(NAV).filter(function (n) { return root.querySelector('#' + n[0]); }).map(function (n) {
+        return h('button', { type: 'button', 'class': 'ls-menu-link', onclick: function () { closeSheets(); setTimeout(function () { scrollToId(n[0]); }, 300); } }, n[1], h('i', { 'aria-hidden': 'true' }));
+      })),
+      h('div', { 'class': 'ls-menu-actions' },
+        PROFILES ? h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: function () { closeSheets(); setTimeout(function () { openSetup(); }, 300); } }, 'Study setup') : null,
+        h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () { closeSheets(); copyLink(); } }, 'Share link'),
+        h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () { closeSheets(); saveStandalone(); } }, 'Save as HTML'),
+        h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () { setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); } }, 'Light / dark')));
+    sheet(D.meta.title || D.meta.study_id || 'Study', 'Jump to a chapter', body);
   }
   function scrollToId(id) {
     var t = root.querySelector('#' + id); if (!t) return;
@@ -1280,10 +1822,31 @@
         pr ? h('p', { 'class': 'ls-hero-note' }, [pr.design, m.study_id].filter(Boolean).join(' \u00b7 ') +
           '. A fictitious study: synthetic patients, with treatment effects added to showcase the story.') : null,
         h('div', { 'class': 'ls-stats' }, statEls),
+        heroSetup(),
         h('button', { type: 'button', 'class': 'ls-scroll-cue', onclick: function () { scrollToId('ls-glance'); } },
           h('span', null, 'Begin'), h('i', { 'aria-hidden': 'true' }))));
     setTimeout(function () { statEls.forEach(function (e, i) { setTimeout(e.__go, 250 + i * 120); }); }, 200);
     return hero;
+  }
+
+  function heroSetup() {
+    if (!PROFILES) return null;
+    var cur = currentSetup(), info = baseInfo();
+    if (info.real && cur.source === 'file') {
+      return h('div', { 'class': 'ls-hero-setup' }, h('p', { 'class': 'ls-hero-setup-label' }, 'Your study data, shown as they are.'),
+        h('button', { type: 'button', 'class': 'ls-link', onclick: function () { openSetup(); } }, 'Study setup: load other data or build a fictitious demo study \u2192'));
+    }
+    return h('div', { 'class': 'ls-hero-setup' },
+      h('p', { 'class': 'ls-hero-setup-label' }, 'A fictitious study you can reshape. Try another disease area:'),
+      h('div', { 'class': 'ls-chips ls-hero-chips' }, Object.keys(PROFILES.profiles).map(function (k) {
+        var pf = PROFILES.profiles[k];
+        return h('button', { type: 'button', 'class': 'ls-chip' + (k === cur.area ? ' on' : ''), title: pf.title + ' \u00b7 ' + pf.disease, 'aria-pressed': String(k === cur.area),
+          onclick: function () {
+            if (k === cur.area) return;
+            rebuild(Object.assign({}, cur, { area: k, arms: null, patients: null, drug: '', study_name: '', source: info.real ? 'simulated' : cur.source }));
+          } }, pf.area);
+      })),
+      h('button', { type: 'button', 'class': 'ls-link ls-hero-more', onclick: function () { openSetup(); } }, 'More options: patients, treatment groups, countries, effects, names \u2014 or your own data \u2192'));
   }
 
   // At a glance (bento) --------------------------------------------------------
@@ -1426,7 +1989,8 @@
     var stepsBox = h('div', { 'class': 'ls-j-steps' });
     stepsBox.appendChild(reveal(h('header', { 'class': 'ls-head ls-j-intro' },
       h('p', { 'class': 'ls-eyebrow' }, 'The journey'), h('h2', { 'class': 'ls-title' }, 'Every dot is a patient.'),
-      h('p', { 'class': 'ls-lead' }, 'Scroll to follow them through the study. Hover over a dot to meet someone; click to open their full record.'))));
+      h('p', { 'class': 'ls-lead' }, 'Scroll to follow them through the study. Hover over a dot to meet someone; click to open their full record. ' +
+        'At first the colours are only decoration; from step 2 on they carry meaning (treatment group, a characteristic, response, events, side effects), explained by the labels and key on the picture.'))));
     el.appendChild(h('div', { 'class': 'ls-j-body' }, sticky, stepsBox));
 
     var subgroupVars = arr(D.meta.subgroups).filter(function (c) { return D.vars[c] && D.vars[c].type === 'cat'; });
@@ -1621,7 +2185,7 @@
         };
         if (key === 'all') add('Step 1', hasFilters() ? fmt.int(n) + ' patients in your selection' : 'Meet the ' + fmt.int(D.N) + ' patients',
           'Each dot is one person who took part in study ' + b(D.meta.study_id || '') + (D.nCountries ? ', across ' + b(D.nCountries) + ' countries' : '') +
-          '. Behind every number on this page are people like them.');
+          '. Behind every number on this page are people like them. (The colours here are only decoration; in the next steps they mean something.)');
         if (key === 'arms') {
           if (D.plannedArms.length < 2) add('Step 2', 'One treatment', 'Every patient received ' + listText(itt.arms.map(armB)) + '. With no comparison group, results describe this treatment on its own.');
           else add('Step 2', 'Assigned to ' + plural(itt.arms.length, 'group'),
@@ -2460,15 +3024,21 @@
     var m = D.meta, src = m.source === 'synthetic' ? 'Synthetic study generated with the random.cdisc.data R package' +
       (m.synthetic ? ' (' + fmt.int(m.synthetic.N) + ' patients, seed ' + m.synthetic.seed + ')' : '') :
       m.source === 'bundled' ? 'Synthetic example study bundled with the random.cdisc.data R package' :
-      m.source === 'parquet' ? 'ADaM datasets read from parquet files' + (m.parquet_dir ? ' (' + m.parquet_dir + ')' : '') : 'ADaM datasets';
-    if (D.profile) src = 'A fictitious ' + lc(D.profile.area) + ' study (' + (D.profile.title || m.study_id) + ') built on synthetic patients from the random.cdisc.data R package' +
-      (m.synthetic ? ' (' + fmt.int(m.synthetic.N) + ' patients, seed ' + m.synthetic.seed + ')' : '') +
+      m.source === 'parquet' ? 'ADaM datasets read from parquet files' + (m.parquet_dir ? ' (' + m.parquet_dir + ')' : '') :
+      m.source === 'files' ? 'Your ADaM datasets' + (m.data_dir ? ', read from the folder ' + m.data_dir : '') :
+      m.source === 'simulated' ? 'Synthetic patients simulated in your browser (' + fmt.int(D.N) + ' patients, seed ' + (currentSetup().seed) + '), shaped like the random.cdisc.data study' : 'ADaM datasets';
+    if (D.profile) src = 'A fictitious ' + lc(D.profile.area) + ' study (' + (D.profile.title || m.study_id) + ') built on ' +
+      (m.source === 'simulated' ? 'synthetic patients simulated in your browser (seed ' + currentSetup().seed + ')' : 'synthetic patients from the random.cdisc.data R package' +
+      (m.synthetic ? ' (' + fmt.int(m.synthetic.N) + ' patients, seed ' + m.synthetic.seed + ')' : '')) +
       '. The patients were re-randomised to the fictitious treatments (' + (D.profile.design || '') + '); age, sex, countries, race, endpoints, stratification factors and adverse event terms were adapted to the disease, and treatment effects were added for demonstration';
     var item = function (title, paras) { return reveal(h('div', { 'class': 'ls-method' }, h('h4', null, title), paras.map(function (p) { return h('p', { html: p }); }))); };
     var foot = h('footer', { 'class': 'ls-footer', id: 'ls-methods' }, h('div', { 'class': 'ls-wrap' },
       reveal(h('header', { 'class': 'ls-head' }, h('p', { 'class': 'ls-eyebrow' }, 'About this story'), h('h2', { 'class': 'ls-title ls-title-sm' }, 'How to read these numbers.'))),
       h('div', { 'class': 'ls-methods' + (D.profile ? ' ls-methods-5' : '') },
-        item('The data', [esc(src) + '.', 'Prepared by the same Lumen pipeline and data contract as the teal analysis app' + (m.data_created ? ' (data built ' + esc(m.data_created) + ')' : '') + '. Story generated ' + esc(m.generated || '') + ' with lumen ' + esc(m.version || '') + '.',
+        item('The data', [esc(src) + '.', (m.source === 'simulated' ? 'Generated by the story itself, in the layout of the teal app\u2019s data' :
+          m.source === 'files' ? 'Read from your ADaM files (ADSL required; the story shows what the other datasets allow)' :
+          'Prepared by the same Lumen pipeline and data contract as the teal analysis app' + (m.data_created ? ' (data built ' + esc(m.data_created) + ')' : '')) +
+          '. Story generated ' + esc(m.generated || '') + (m.version ? ' with lumen ' + esc(m.version) : '') + '.',
           m.is_synthetic ? '<b>The data are synthetic.</b> They look like a clinical trial but describe no real patients or medicine.' : '']),
         D.profile ? item('Showcase effects', ['These differences between the treatments were added on purpose, so the story has results to show:']
           .concat(arr(D.profile.showcase).map(function (x) { return '\u2022 ' + esc(x); }))) : null,
@@ -2670,55 +3240,193 @@
   }
   function cap(x) { return x.charAt(0).toUpperCase() + x.slice(1); }
 
-  // Shiny: request a different study --------------------------------------------------------
+  // Study setup: disease area, design and data -------------------------------------------
+  var BASE = null; // the study data as embedded (or loaded in Shiny), before any study setup
   var pendingNonce = null;
-  function openDataPanel() {
-    var cfg = D.meta.shiny || {}, allow = arr(cfg.allow), maxN = cfg.max_n || 1500;
-    var choice = allow.indexOf('synthetic') >= 0 ? 'synthetic' : allow[0];
-    var curN = D.meta.synthetic ? D.meta.synthetic.N : 400;
-    var nIn = h('input', { type: 'range', min: 20, max: maxN, step: 10, value: Math.min(maxN, curN) });
-    var nOut = h('b', null, fmt.int(+nIn.value));
-    nIn.addEventListener('input', function () { nOut.textContent = fmt.int(+nIn.value); });
-    var seedIn = h('input', { type: 'number', 'class': 'ls-input', value: D.meta.synthetic ? D.meta.synthetic.seed : 2025, step: 1 });
-    var synth = h('div', { 'class': 'ls-data-synth' },
-      h('p', { 'class': 'ls-filter-title' }, 'Number of patients ', nOut), h('div', { 'class': 'ls-range ls-range-single' }, nIn),
-      h('p', { 'class': 'ls-filter-title' }, 'Seed'),
-      h('div', { 'class': 'ls-seed' }, seedIn, h('button', { type: 'button', 'class': 'ls-pill-btn', title: 'Random seed', onclick: function () { seedIn.value = Math.floor(Math.random() * 1e6); } }, '\uD83C\uDFB2 Surprise me')));
-    var opts = [];
-    if (allow.indexOf('bundled') >= 0) opts.push({ value: 'bundled', label: 'Example study' });
-    if (allow.indexOf('synthetic') >= 0) opts.push({ value: 'synthetic', label: 'New synthetic study' });
-    if (allow.indexOf('parquet') >= 0) opts.push({ value: 'parquet', label: 'Study files' });
-    var desc = h('p', { 'class': 'ls-muted' });
-    var setChoice = function (v) {
-      choice = v; synth.style.display = v === 'synthetic' ? '' : 'none';
-      desc.textContent = v === 'synthetic' ? 'Generate a brand-new synthetic trial with random.cdisc.data. Same seed, same study.' :
-        v === 'bundled' ? 'The synthetic example study bundled with random.cdisc.data.' : 'The ADaM parquet files configured when the app was launched.';
-    };
-    var profiles = arr(cfg.profiles && cfg.profiles.profile ? cfg.profiles.profile.map(function (k, i) {
-      return { profile: k, area: cfg.profiles.area[i], study: cfg.profiles.study[i], disease: cfg.profiles.disease[i] };
-    }) : cfg.profiles);
-    var current = D.profile ? D.profile.key : 'none';
-    var areaSel = profiles.length ? select([{ value: 'none', label: 'No profile (original synthetic labels)' }].concat(profiles.map(function (p) {
-      return { value: p.profile, label: p.area + ' \u2014 ' + p.study + ' (' + p.disease + ')' };
-    })), current, function (v) { current = v; }, { 'aria-label': 'Therapeutic area' }) : null;
-    var content = h('div', { 'class': 'ls-data-panel' },
-      areaSel ? h('div', { 'class': 'ls-data-area' }, h('p', { 'class': 'ls-filter-title' }, 'Therapeutic area'), areaSel,
-        h('p', { 'class': 'ls-muted' }, 'A fictitious study built on the synthetic patients: realistic names, countries and endpoints, with showcase treatment effects.')) : null,
-      h('p', { 'class': 'ls-filter-title' }, 'Patients'), segmented(opts, choice, setChoice), desc, synth);
-    setChoice(choice);
-    var sh = sheet('Study data', 'Load a different study into the story.', content, function (close) {
-      return [h('span', { 'class': 'ls-spacer' }), h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: close }, 'Cancel'),
-        h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: function () {
-          pendingNonce = String(Date.now());
-          window.Shiny.setInputValue('lumen_story_request', { source: choice, N: +nIn.value, seed: +seedIn.value, profile: areaSel ? current : '', nonce: pendingNonce }, { priority: 'event' });
-          close(); busy(true, choice === 'synthetic' ? 'Generating a new study with ' + fmt.int(+nIn.value) + ' patients\u2026' : 'Loading the study\u2026');
-        } }, 'Build the story')];
-    });
-    return sh;
+  function currentSetup() { return (D && D.meta.setup) || {}; }
+  function baseInfo() {
+    var m = BASE && BASE.meta || {}, n = BASE && BASE.subjects ? arr(BASE.subjects.id).length : 0;
+    var real = m.is_synthetic === false;
+    var label = !n ? '' : real ? 'Your study data' + (m.data_dir ? ' (' + m.data_dir + ')' : '') :
+      m.source === 'synthetic' ? 'Synthetic study from random.cdisc.data' : 'Example study from random.cdisc.data';
+    return { n: n, real: real, label: label };
   }
-  function busy(on, msg) {
+  function rebuild(setup, after) {
+    busy(true, 'Building the study\u2026', true);
+    setTimeout(function () {
+      try {
+        var raw = makeStudy(BASE, setup);
+        mount(root, raw, { keepScroll: window.scrollY, fresh: true });
+        busy(false);
+        var pr = D.profile;
+        toast((pr ? pr.title + ' \u00b7 ' + pr.area : 'Study') + ': ' + plural(D.N, 'patient') + ', ' + plural(D.plannedArms.length, 'group') +
+          (D.nCountries ? ', ' + plural(D.nCountries, 'country', 'countries') : '') + ' \u00b7 built in ' + (D.meta.build_ms < 1000 ? Math.max(1, D.meta.build_ms) + ' ms' : fmt.num(D.meta.build_ms / 1000, 1) + ' s'));
+        if (after) after();
+      } catch (e) { busy(false); if (window.console) console.error(e); toast('The study could not be built: ' + e.message); }
+    }, 30);
+  }
+  function areaCards(value, onPick) {
+    var cards = [{ key: 'none', area: 'No disease area', title: 'Generic labels', disease: 'The synthetic data as generated (Drug X, Placebo, Combination)' }]
+      .concat(Object.keys(PROFILES ? PROFILES.profiles : {}).map(function (k) { var p = PROFILES.profiles[k]; return { key: k, area: p.area, title: p.title, disease: p.disease }; }));
+    return h('div', { 'class': 'ls-area-grid', role: 'radiogroup', 'aria-label': 'Disease area' }, cards.map(function (c) {
+      return h('button', { type: 'button', role: 'radio', 'aria-checked': String(c.key === value), 'class': 'ls-area' + (c.key === value ? ' on' : '') + (c.key === 'none' ? ' ls-area-none' : ''),
+        onclick: function () { onPick(c.key); } },
+        h('b', null, c.area), h('span', null, c.title), h('em', null, c.disease));
+    }));
+  }
+  function field(label, hint, control) {
+    return h('div', { 'class': 'ls-field' }, h('div', { 'class': 'ls-field-head' }, h('p', { 'class': 'ls-filter-title' }, label), hint ? h('p', { 'class': 'ls-field-hint', html: hint }) : null), control);
+  }
+  function numberBox(value, min, max, onChange, attrs) {
+    var el = h('input', Object.assign({ type: 'number', 'class': 'ls-input', min: min, max: max, step: 1, value: value, inputmode: 'numeric' }, attrs || {}));
+    el.addEventListener('change', function () { var v = clamp(Math.round(+el.value || min), min, max); el.value = v; onChange(v); });
+    return el;
+  }
+  function openSetup(focusData) {
+    var info = baseInfo(), shinyCfg = D.meta.shiny || null, inShiny = D.meta.mode === 'shiny' && window.Shiny && shinyCfg;
+    var draft = normalizeSetup(currentSetup(), BASE);
+    var maxN = Math.min((shinyCfg && shinyCfg.max_n) || D.meta.max_n || 1500, 1500);
+    var body = h('div', { 'class': 'ls-setup' });
+    function prof() { return PROFILES && PROFILES.profiles[draft.area]; }
+    function set(patch, redraw) { Object.assign(draft, patch); if (redraw !== false) render(); }
+    function render() {
+      clear(body);
+      var p = prof(), fictitious = !!p;
+      // 1. disease area
+      body.appendChild(h('section', { 'class': 'ls-setup-sec' },
+        h('h4', null, 'Disease area'),
+        h('p', { 'class': 'ls-muted' }, 'Each area is a fictitious but realistic study: treatments, endpoints, countries, patients and showcase results. Pick one, then adjust the design.'),
+        areaCards(draft.area, function (k) {
+          var q = PROFILES && PROFILES.profiles[k];
+          set({ area: k, arms: q ? q.default_arms : draft.arms, patients: q ? (draft.source === 'simulated' ? q.patients : Math.min(q.patients, info.n)) : draft.patients,
+            source: info.real && k !== 'none' ? 'simulated' : draft.source, drug: '', study_name: '' });
+        })));
+      // 2. patients
+      var srcOpts = [{ value: 'simulated', label: 'Simulated (instant)' }];
+      if (info.n) srcOpts.push({ value: 'file', label: info.real ? 'Your data' : 'From this file' });
+      // real data: a subset of the patients; otherwise up to maxN (beyond the file, patients are simulated)
+      var nMax = draft.source === 'file' && info.real ? info.n : maxN;
+      var nRange = h('input', { type: 'range', min: 20, max: nMax, step: 1, value: draft.patients, 'aria-label': 'Number of patients' });
+      var beyondFile = function () { return draft.source === 'file' && !info.real && draft.patients > info.n; };
+      var toSimulated = function () { if (beyondFile()) set({ source: 'simulated' }); };
+      var nBox = numberBox(draft.patients, 20, nMax, function (v) { draft.patients = v; nRange.value = v; hint(); toSimulated(); });
+      nRange.addEventListener('input', function () { draft.patients = +nRange.value; nBox.value = nRange.value; hint(); });
+      nRange.addEventListener('change', toSimulated);
+      var countryHint = h('span'), nHint = h('p', { 'class': 'ls-field-hint' });
+      function nText() {
+        if (draft.source !== 'file') return 'From 20 to ' + fmt.int(maxN) + '.';
+        if (info.real) return 'Up to ' + fmt.int(info.n) + ' (a random subset of your data).';
+        return beyondFile() ? 'More than the ' + fmt.int(info.n) + ' patients of the file: they will be simulated.' :
+          'From 20 to ' + fmt.int(maxN) + '. Up to ' + fmt.int(info.n) + ' come from the file; more are simulated.';
+      }
+      function hint() {
+        countryHint.textContent = 'about ' + fmt.int(Math.ceil(draft.patients / 10)) + '\u2013' + fmt.int(Math.ceil(draft.patients / 10) + 2);
+        nHint.textContent = nText();
+      }
+      hint();
+      body.appendChild(h('section', { 'class': 'ls-setup-sec' },
+        h('h4', null, 'Patients'),
+        info.n ? field('Where the patients come from', draft.source === 'file' ? (info.real ? 'Your study data are shown as they are: no fictitious labels or effects.' :
+          esc(info.label) + ', ' + fmt.int(info.n) + ' patients, prepared by the same R pipeline as the teal app.') :
+          'New synthetic patients, generated in your browser in a moment. Same seed, same study.',
+          segmented(srcOpts, draft.source, function (v) {
+            var q = prof();
+            set({ source: v, patients: v === 'file' ? Math.min(info.n, q ? q.patients : info.n) : q ? q.patients : draft.patients,
+              area: v === 'file' && info.real ? 'none' : draft.area });
+          })) : null,
+        h('div', { 'class': 'ls-field' }, h('div', { 'class': 'ls-field-head' }, h('p', { 'class': 'ls-filter-title' }, 'Number of patients'), nHint),
+          h('div', { 'class': 'ls-range-row' }, h('div', { 'class': 'ls-range ls-range-single' }, nRange), nBox)),
+        field('Random seed', 'Changes who the patients are and how they are assigned. The same seed always gives the same study.',
+          h('div', { 'class': 'ls-seed' }, numberBox(draft.seed, 0, 2147483647, function (v) { draft.seed = v; }),
+            h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () { set({ seed: Math.floor(Math.random() * 999983) }); } }, 'New seed')))));
+      // 3. design (fictitious studies)
+      if (fictitious) {
+        var customCountries = draft.countries !== 'auto';
+        var cBox = numberBox(customCountries ? draft.countries : Math.ceil(draft.patients / 10), 1, Math.min(draft.patients, 200), function (v) { draft.countries = v; });
+        cBox.disabled = !customCountries;
+        var poolSize = PROFILES ? Object.keys(PROFILES.regions).length : 78;
+        body.appendChild(h('section', { 'class': 'ls-setup-sec' },
+          h('h4', null, 'Study design'),
+          field('Treatment groups', (function () {
+            var byRank = p.arms.slice().sort(function (a, b) { return a.rank - b.rank; });
+            return '2: ' + esc(byRank[1].short) + ' vs ' + esc(byRank[0].short.toLowerCase()) + '. 3 adds ' + esc(byRank[2].short) + '; 4 adds ' + esc(byRank[3].short) + '.';
+          })(),
+            segmented([2, 3, 4].map(function (k) { return { value: k, label: k + (k === p.default_arms ? ' (study)' : '') }; }), draft.arms, function (v) { set({ arms: v }); })),
+          field('Allocation', 'How many patients each group gets. The study design of ' + esc(p.title) + ' is ' + esc(p.allocation) + '.',
+            segmented([{ value: 'design', label: 'Study design' }, { value: 'equal', label: 'Equal' }, { value: '2:1', label: '2 : 1 vs placebo' }], draft.allocation, function (v) { set({ allocation: v }, false); })),
+          field('Countries', 'Automatic: at least one country per 10 patients (' + '<span class="ls-country-hint"></span>' + '), up to ' + poolSize + ', starting with the countries typical of the disease area.',
+            h('div', { 'class': 'ls-seed' }, segmented([{ value: 'auto', label: 'Automatic' }, { value: 'custom', label: 'Choose' }], customCountries ? 'custom' : 'auto', function (v) {
+              if (v === 'auto') { draft.countries = 'auto'; cBox.disabled = true; } else { draft.countries = +cBox.value; cBox.disabled = false; cBox.focus(); }
+            }), cBox)),
+          field('Treatment effect', 'How different the treatments are. \u201cNone\u201d is a study where the drug does not work: every difference is chance.',
+            segmented([{ value: 'none', label: 'None' }, { value: 'weaker', label: 'Weaker' }, { value: 'designed', label: 'As designed' }, { value: 'stronger', label: 'Stronger' }], draft.effect, function (v) { set({ effect: v }, false); }))));
+        body.querySelector('.ls-country-hint').appendChild(countryHint);
+        body.appendChild(h('section', { 'class': 'ls-setup-sec' },
+          h('h4', null, 'Names'),
+          h('div', { 'class': 'ls-two' },
+            field('Study name', null, h('input', { type: 'text', 'class': 'ls-input ls-input-wide', value: draft.study_name, placeholder: p.title, maxlength: 60,
+              oninput: function (e) { draft.study_name = e.target.value; } })),
+            field('Drug name', null, h('input', { type: 'text', 'class': 'ls-input ls-input-wide', value: draft.drug, placeholder: p.drug, maxlength: 40,
+              oninput: function (e) { draft.drug = e.target.value; } })))));
+      }
+      // 4. your own data
+      body.appendChild(dataSection(inShiny, shinyCfg));
+      if (focusData) { var ds = body.querySelector('.ls-setup-data'); if (ds) setTimeout(function () { ds.scrollIntoView({ block: 'start' }); }, 350); focusData = false; }
+    }
+    render();
+    sheet('Study setup', 'Reshape this fictitious study or load your own data. It rebuilds in a moment, with the same options in the app, the report and the HTML file.', body, function (close) {
+      return [h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () { draft = normalizeSetup(BASE && BASE.meta && BASE.meta.setup || {}, BASE); render(); } }, 'Reset'),
+        h('span', { 'class': 'ls-spacer' }),
+        h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: close }, 'Cancel'),
+        h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: function () { close(); rebuild(draft); } }, 'Build the study')];
+    }).el.classList.add('ls-sheet-setup');
+  }
+  function codeLine(code) {
+    return h('div', { 'class': 'ls-code' }, h('code', null, code), h('button', { type: 'button', 'class': 'ls-pill-btn', onclick: function () {
+      var done = function () { toast('Copied.'); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(code).then(done, function () { prompt('Copy:', code); }); else prompt('Copy:', code);
+    } }, 'Copy'));
+  }
+  function dataSection(inShiny, cfg) {
+    var sec = h('section', { 'class': 'ls-setup-sec ls-setup-data' }, h('h4', null, 'Your own study data'),
+      h('p', { 'class': 'ls-muted' }, 'Use ADaM datasets (ADSL required; ADTTE, ADRS, ADAE, ADLB, ADVS, ADEG and ADQS when available) as parquet, SAS (.sas7bdat, .xpt) or csv files, one file per dataset, named like adsl.sas7bdat. Real data are shown as they are.'));
+    if (inShiny && (cfg.upload || cfg.folder)) {
+      if (cfg.upload) sec.appendChild(field('Upload files', 'Select all the files of the study at once' + (cfg.max_upload_mb ? ' (up to ' + cfg.max_upload_mb + ' MB)' : '') + '.',
+        h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: function () {
+          var inp = document.getElementById('lumen_story_files');
+          if (!inp) { toast('File upload is not available.'); return; }
+          inp.onchange = function () { if (inp.files && inp.files.length) { closeSheets(); busy(true, 'Reading ' + plural(inp.files.length, 'file') + '\u2026'); } };
+          inp.click();
+        } }, 'Choose files\u2026')));
+      if (cfg.folder) {
+        var path = h('input', { type: 'text', 'class': 'ls-input ls-input-wide', placeholder: cfg.data_root ? cfg.data_root + '/my-study' : '/path/to/adam', value: cfg.data_root || '' });
+        sec.appendChild(field('Folder on the server', cfg.data_root ? 'A folder inside ' + esc(cfg.data_root) + '.' : 'The folder with the study files, as seen by the computer running the app.',
+          h('div', { 'class': 'ls-seed' }, path, h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent', onclick: function () {
+            if (!path.value.trim()) { path.focus(); return; }
+            pendingNonce = String(Date.now());
+            window.Shiny.setInputValue('lumen_story_request', { action: 'folder', path: path.value.trim(), nonce: pendingNonce }, { priority: 'event' });
+            closeSheets(); busy(true, 'Reading the study files\u2026');
+          } }, 'Load'))));
+      }
+    } else {
+      sec.appendChild(h('p', { 'class': 'ls-muted' }, inShiny ? 'Loading data is switched off in this app.' :
+        'This page runs without a server, so it cannot read data files itself. In R, point the story at your folder:'));
+      if (!inShiny) {
+        sec.appendChild(codeLine('lumen::export_story_html("study.html", data_dir = "path/to/adam")'));
+        sec.appendChild(h('p', { 'class': 'ls-muted' }, 'or explore the data in the app, where you can also upload files:'));
+        sec.appendChild(codeLine('lumen::run_story(data_dir = "path/to/adam")'));
+      }
+    }
+    return sec;
+  }
+  function closeSheets() { [].forEach.call(root.querySelectorAll('.ls-sheet-wrap'), function (w) { w.classList.remove('on'); setTimeout(function () { w.remove(); }, 350); }); }
+  function busy(on, msg, quick) {
     var el = root.querySelector('.ls-busy');
-    if (on && !el) { el = h('div', { 'class': 'ls-busy' }, h('div', { 'class': 'ls-busy-card' }, h('span', { 'class': 'ls-busy-ring' }), h('p', null, msg || 'Working\u2026'), h('p', { 'class': 'ls-muted' }, 'This can take a few seconds.'))); root.appendChild(el); requestAnimationFrame(function () { el.classList.add('on'); }); }
+    if (on && !el) {
+      el = h('div', { 'class': 'ls-busy' }, h('div', { 'class': 'ls-busy-card' }, h('span', { 'class': 'ls-busy-ring' }), h('p', null, msg || 'Working\u2026'),
+        quick ? null : h('p', { 'class': 'ls-muted' }, 'This can take a few seconds.')));
+      root.appendChild(el); requestAnimationFrame(function () { el.classList.add('on'); });
+    }
     if (!on && el) { el.classList.remove('on'); setTimeout(function () { el.remove(); }, 300); }
   }
   function onShinyMessage(msg) {
@@ -2726,31 +3434,35 @@
     busy(false);
     if (!msg.ok) { toast('Could not load the study: ' + (msg.message || 'unknown error')); return; }
     var data; try { data = JSON.parse(msg.json); } catch (e) { toast('The study data could not be read.'); return; }
-    var y = window.scrollY;
-    mount(root, data, { keepScroll: y });
-    toast('Loaded ' + (D.profile ? D.profile.title + ' (' + D.profile.area + '): ' : 'the study: ') + plural(D.N, 'patient') + (D.meta.synthetic ? ', seed ' + D.meta.synthetic.seed : '') + '.');
+    start(root, data, data.meta && data.meta.setup || { source: 'file' }, { keepScroll: 0, fresh: true });
+    toast('Loaded ' + (D.meta.data_dir ? D.meta.data_dir + ': ' : 'the study: ') + plural(D.N, 'patient') + ', ' + plural(D.plannedArms.length, 'group') + '.');
   }
 
   // Save the current story as one self-contained HTML file ------------------------------
   function saveStandalone() {
     var css = document.getElementById('lumen-story-css'), js = document.getElementById('lumen-story-js');
     if (!css || !js) { toast('Saving is not available in this page.'); return; }
-    var data = JSON.parse(JSON.stringify(D.raw));
-    data.meta.mode = 'html'; data.meta.initial_state = encodeState(); delete data.meta.shiny;
+    // the data before the setup + the setup: the saved file rebuilds the same study and stays configurable
+    var setup = currentSetup(), simulated = setup.source === 'simulated';
+    var data = simulated ? { meta: Object.assign({}, BASE && BASE.meta || {}), arms: [], subjects: { id: [] }, tte: [], rsp: [], ae: null, meas: [], qs: [] } :
+      JSON.parse(JSON.stringify(BASE));
+    data.meta.mode = 'html'; data.meta.setup = setup; data.meta.initial_state = encodeState(true); delete data.meta.shiny;
+    if (data.meta.lock && !data.meta.lock.hash) delete data.meta.lock; // a saved file keeps the password only as a hash
     // NOTE: no literal tags in this file (hosts such as pandoc re-parse inline scripts)
     var lt = '<', tag = function (t) { return lt + t + '>'; };
     var title = (D.meta.title || ('Study ' + (D.meta.study_id || ''))) + ' \u00b7 Lumen';
     var html = tag('!DOCTYPE html') + '\n' + tag('html lang="en"') + '\n' + tag('head') + '\n' + tag('meta charset="utf-8"') + '\n' +
       tag('meta name="viewport" content="width=device-width, initial-scale=1"') + '\n' + tag('meta name="color-scheme" content="light dark"') + '\n' +
-      tag('title') + esc(title) + tag('/title') + '\n' + tag('/head') + '\n' + tag('body') + '\n' +
-      tag('div class="lumen-story" id="lumen-story" data-mode="html"') + tag('/div') + '\n' +
+      tag('title') + esc(title) + tag('/title') + '\n' + tag('/head') + '\n' + tag('body class="ls-host' + (root.getAttribute('data-theme') === 'dark' ? ' ls-host-dark' : '') + '"') + '\n' +
+      tag('div class="lumen-story" id="lumen-story" data-mode="html" data-theme="' + root.getAttribute('data-theme') + '"') + tag('/div') + '\n' +
       tag('style id="lumen-story-css"') + '\n' + css.textContent + '\n' + tag('/style') + '\n' +
+      tag('script type="application/json" id="lumen-story-profiles"') + safeJSON(PROFILES || {}) + tag('/script') + '\n' +
       tag('script type="application/json" id="lumen-story-data"') + safeJSON(data) + tag('/script') + '\n' +
       tag('script id="lumen-story-js"') + '\n' + js.textContent + '\n' + tag('/script') + '\n' + tag('/body') + '\n' + tag('/html') + '\n';
-    var blob = new Blob([html], { type: 'text/html;charset=utf-8' }), a = h('a', { href: URL.createObjectURL(blob), download: 'lumen-story-' + String(D.meta.study_id || 'study').replace(/[^A-Za-z0-9_-]+/g, '-') + '.html' });
+    var blob = new Blob([html], { type: 'text/html;charset=utf-8' }), a = h('a', { href: URL.createObjectURL(blob), download: 'lumen-story-' + String(D.meta.title || D.meta.study_id || 'study').replace(/[^A-Za-z0-9_-]+/g, '-') + '.html' });
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    toast('Saved: one HTML file with this view and all the data. It works offline.');
+    toast('Saved: one HTML file with this study and view. It works offline and keeps the Study setup.');
   }
   function safeJSON(x) { return JSON.stringify(x).replace(/</g, '\\u003c'); }
 
@@ -2774,6 +3486,153 @@
     return 'dark';
   }
 
+  // Password lock ----------------------------------------------------------------------
+  // meta.lock = { salt, hash } (HTML file, Quarto document): the page checks
+  // sha256(salt + ':' + password) itself. A courtesy lock: the data are in the file.
+  // meta.lock = { server: true } (Shiny): the page holds a simulated stand-in; the
+  // server checks the password and only then sends the study.
+  var LOCK = { on: false, info: null, el: null, busy: false };
+  var SHA_K = [], SHA_H = [];
+  (function () {
+    var isPrime = function (n) { for (var f = 2; f * f <= n; f++) if (n % f === 0) return false; return true; };
+    for (var c = 2, k = 0; k < 64; c++) {
+      if (!isPrime(c)) continue;
+      if (k < 8) SHA_H[k] = (Math.pow(c, 1 / 2) * 4294967296) | 0;
+      SHA_K[k++] = (Math.pow(c, 1 / 3) * 4294967296) | 0;
+    }
+  })();
+  function sha256(text) {
+    var str = unescape(encodeURIComponent(String(text))), bytes = [], i, t;
+    for (i = 0; i < str.length; i++) bytes.push(str.charCodeAt(i));
+    var bits = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    var hi = Math.floor(bits / 4294967296), lo = bits >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255, (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var H = SHA_H.slice(), W = new Array(64);
+    var ror = function (x, n) { return (x >>> n) | (x << (32 - n)); };
+    for (var off = 0; off < bytes.length; off += 64) {
+      for (t = 0; t < 16; t++) W[t] = (bytes[off + 4 * t] << 24) | (bytes[off + 4 * t + 1] << 16) | (bytes[off + 4 * t + 2] << 8) | bytes[off + 4 * t + 3];
+      for (t = 16; t < 64; t++) {
+        var x = W[t - 15], y = W[t - 2];
+        W[t] = (W[t - 16] + (ror(x, 7) ^ ror(x, 18) ^ (x >>> 3)) + W[t - 7] + (ror(y, 17) ^ ror(y, 19) ^ (y >>> 10))) | 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], hh = H[7];
+      for (t = 0; t < 64; t++) {
+        var t1 = (hh + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[t] + W[t]) | 0;
+        var t2 = ((ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + hh) | 0;
+    }
+    return H.map(function (v) { return ('00000000' + (v >>> 0).toString(16)).slice(-8); }).join('');
+  }
+  function lockKey(info) { return 'lumen-story-open:' + (info.server ? 'server' : info.hash); }
+  function remembered(info) { try { return sessionStorage.getItem(lockKey(info)); } catch (e) { return null; } }
+  function remember(info, value) { try { if (value == null) sessionStorage.removeItem(lockKey(info)); else sessionStorage.setItem(lockKey(info), value); } catch (e) { /* private mode */ } }
+  // at boot: lock when the page asks for it, unless opened earlier in this tab
+  function initLock(base) {
+    var info = base && base.meta && base.meta.lock;
+    if (!info || !(info.server || info.hash)) return;
+    LOCK.info = info;
+    LOCK.on = info.server || remembered(info) !== '1';
+  }
+  function showLock() {
+    if (!LOCK.on) return;
+    if (!LOCK.el) LOCK.el = buildLock();
+    root.classList.add('ls-locked');
+    document.documentElement.classList.add('ls-noscroll');
+    [].forEach.call(root.children, function (c) { if (c !== LOCK.el) { c.inert = true; c.setAttribute('aria-hidden', 'true'); } });
+    root.appendChild(LOCK.el);
+    var inp = LOCK.el.querySelector('input');
+    if (!LOCK.busy) setTimeout(function () { try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); } }, 60);
+    if (LOCK.info.server && !LOCK.tried) { // reopen in the same tab without asking again
+      LOCK.tried = true;
+      var pw = remembered(LOCK.info);
+      if (pw) { inp.value = pw; submitLock(true); }
+    }
+  }
+  function buildLock() {
+    var title = (LOCK.info && LOCK.info.title) || (!LOCK.info.server && D && (D.meta.title || D.meta.study_id)) || 'Study story';
+    var input = h('input', { type: 'password', 'class': 'ls-lock-input', placeholder: 'Password', autocomplete: 'current-password',
+      autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Password', id: 'ls-lock-input' });
+    var eye = h('button', { type: 'button', 'class': 'ls-lock-eye', 'aria-label': 'Show password', onclick: function () {
+      var show = input.type === 'password'; input.type = show ? 'text' : 'password';
+      eye.textContent = show ? 'Hide' : 'Show'; eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); input.focus();
+    } }, 'Show');
+    var go = h('button', { type: 'submit', 'class': 'ls-lock-go', 'aria-label': 'Open the study' }, h('span', { 'aria-hidden': 'true' }, '\u2192'));
+    var form = h('form', { 'class': 'ls-lock-card', novalidate: 'novalidate', onsubmit: function (e) { e.preventDefault(); submitLock(); } },
+      h('span', { 'class': 'ls-lock-logo', 'aria-hidden': 'true' }),
+      h('p', { 'class': 'ls-lock-eyebrow' }, 'Private study story'),
+      h('h2', { 'class': 'ls-lock-title', id: 'ls-lock-title' }, title),
+      h('p', { 'class': 'ls-lock-sub' }, 'Enter the password to open it.'),
+      h('div', { 'class': 'ls-lock-field' }, input, eye, go),
+      h('p', { 'class': 'ls-lock-msg', role: 'status', 'aria-live': 'polite' }),
+      h('p', { 'class': 'ls-lock-foot' }, 'Ask the study team for the password.'));
+    input.addEventListener('input', function () { form.classList.remove('ls-lock-wrong'); form.querySelector('.ls-lock-msg').textContent = ''; });
+    var bokeh = h('div', { 'class': 'ls-bokeh', 'aria-hidden': 'true' });
+    for (var i = 0; i < 12; i++) bokeh.appendChild(h('i'));
+    return h('div', { 'class': 'ls-lock', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ls-lock-title' }, h('div', { 'class': 'ls-lock-veil' }), bokeh, form);
+  }
+  function lockMessage(msg, wrong) {
+    if (!LOCK.el) return;
+    var form = LOCK.el.querySelector('.ls-lock-card'), inp = LOCK.el.querySelector('input');
+    form.querySelector('.ls-lock-msg').textContent = msg || '';
+    form.classList.toggle('ls-lock-busy', !!LOCK.busy);
+    if (wrong) {
+      form.classList.remove('ls-lock-wrong'); void form.offsetWidth; form.classList.add('ls-lock-wrong');
+      inp.select();
+    }
+  }
+  function submitLock(auto) {
+    if (!LOCK.on || LOCK.busy) return;
+    var inp = LOCK.el.querySelector('input'), pw = inp.value;
+    if (!pw) { lockMessage('Enter the password.', true); return; }
+    if (!LOCK.info.server) {
+      if (sha256(LOCK.info.salt + ':' + pw) === LOCK.info.hash) { remember(LOCK.info, '1'); unlock(); } else lockMessage('That is not the password. Try again.', true);
+      return;
+    }
+    // Shiny: the server checks the password and answers with the study (onShinyAuth)
+    LOCK.busy = true; LOCK.pw = pw; lockMessage(auto ? 'Opening\u2026' : 'Checking\u2026');
+    var tries = 0;
+    (function send() {
+      var S = window.Shiny;
+      if (S && S.setInputValue && S.shinyapp && S.shinyapp.isConnected && S.shinyapp.isConnected()) {
+        S.setInputValue('lumen_story_auth', { password: pw, nonce: String(Date.now()) }, { priority: 'event' });
+      } else if (++tries < 100) setTimeout(send, 150);
+      else { LOCK.busy = false; lockMessage('The app is not connected. Reload the page.', true); }
+    })();
+  }
+  function onShinyAuth(msg) {
+    if (!LOCK.on) return;
+    LOCK.busy = false;
+    if (!msg || !msg.ok) { remember(LOCK.info, null); lockMessage(msg && msg.message || 'That is not the password. Try again.', true); return; }
+    var base; try { base = JSON.parse(msg.json); } catch (e) { lockMessage('The study data could not be read.', true); return; }
+    remember(LOCK.info, LOCK.pw || null); LOCK.pw = null;
+    start(root, base, pageSetup(base), { keepScroll: 0 });
+    unlock();
+  }
+  function unlock() {
+    var el = LOCK.el;
+    LOCK.on = false; LOCK.busy = false;
+    [].forEach.call(root.children, function (c) { if (c !== el) { c.inert = false; c.removeAttribute('aria-hidden'); } });
+    root.classList.remove('ls-locked');
+    document.documentElement.classList.remove('ls-noscroll');
+    if (!el) return;
+    el.classList.add('off');
+    setTimeout(function () { el.remove(); if (LOCK.el === el) LOCK.el = null; }, reducedMotion ? 0 : 900);
+    // the opening again, now in focus: the hero rises and its numbers count up
+    if (!reducedMotion && window.scrollY < window.innerHeight) {
+      root.classList.add('ls-replay');
+      [].forEach.call(root.querySelectorAll('.ls-hero .ls-stat'), function (st, i) {
+        var num = st.querySelector('.ls-stat-num'); if (!num || !st.__go) return;
+        num.__val = 0; num.textContent = '0';
+        setTimeout(st.__go, 450 + i * 120);
+      });
+    }
+  }
+
   // Boot -------------------------------------------------------------------------------
   function teardown() {
     cleanups.forEach(function (f) { try { f(); } catch (e) { /* ignore */ } });
@@ -2781,13 +3640,21 @@
     if (visibleObs) visibleObs.disconnect();
     if (revealObs) revealObs.disconnect();
   }
+  // base: the study data (as embedded / loaded); setup: the Study setup to build from it
+  function start(el, base, setup, opts) {
+    BASE = base;
+    var raw = PROFILES ? makeStudy(base, setup) : base;
+    mount(el, raw, opts);
+  }
   function mount(el, raw, opts) {
     opts = opts || {};
     teardown();
     root = el; D = prepare(raw); state = initialState(); maskCache = null; memoVersion = -1; morphMemo = {};
     aeView = { sev: 'all', sort: 'freq', soc: null, all: false };
-    var hash = /#lumen=([^&]+)/.exec(location.hash), saved = hash ? hash[1] : D.meta.initial_state;
-    if (saved) Object.assign(state, decodeState(saved));
+    if (!opts.fresh) {
+      var hash = /#lumen=([^&]+)/.exec(location.hash), saved = hash ? hash[1] : D.meta.initial_state;
+      if (saved) Object.assign(state, decodeState(saved).state);
+    }
     root.setAttribute('data-theme', initialTheme());
     hostTheme(root.getAttribute('data-theme'));
     clear(root);
@@ -2812,19 +3679,39 @@
     cleanups.push(function () { window.removeEventListener('resize', onResize); });
     if (opts.keepScroll != null) window.scrollTo(0, opts.keepScroll);
     root.classList.add('ls-ready');
+    showLock();
+    syncHash();
+  }
+  // the setup to open with: the share link's, else the saved file's, else the page's
+  function pageSetup(base) {
+    var hash = /#lumen=([^&]+)/.exec(location.hash), fromHash = hash ? decodeState(hash[1]).setup : null;
+    var saved = !hash && base.meta && base.meta.initial_state ? decodeState(base.meta.initial_state).setup : null;
+    return fromHash || saved || (base.meta && base.meta.setup) || {};
   }
   function boot() {
-    var el = document.getElementById('lumen-story'), data = document.getElementById('lumen-story-data');
+    var el = document.getElementById('lumen-story'), data = document.getElementById('lumen-story-data'), prof = document.getElementById('lumen-story-profiles');
     if (!el || !data) return;
-    try { mount(el, JSON.parse(data.textContent)); } catch (e) {
+    try {
+      if (prof && !PROFILES) PROFILES = JSON.parse(prof.textContent);
+      if (PROFILES && !PROFILES.profiles) PROFILES = null;
+      var base = JSON.parse(data.textContent);
+      initLock(base);
+      start(el, base, pageSetup(base));
+    } catch (e) {
       if (window.console) console.error('[lumen story]', e);
       el.innerHTML = '<div class="ls-fatal"><h1>The story could not start</h1><p>' + esc(e.message) + '</p></div>';
     }
   }
   window.LumenStory = {
-    mount: function (el, data) { mount(el, data); },
-    update: function (data) { mount(root, data); },
+    mount: function (el, data, setup) { start(el, data, setup || (data.meta && data.meta.setup) || {}); },
+    update: function (data) { start(root, data, (data.meta && data.meta.setup) || {}); },
+    setProfiles: function (p) { PROFILES = p; },
+    simulate: simulateBase,
+    build: function (base, setup) { return makeStudy(base, setup); },
     onShinyMessage: onShinyMessage,
+    onShinyAuth: onShinyAuth,
+    sha256: sha256,
+    openSetup: function () { openSetup(); },
     stats: { kaplanMeier: kaplanMeier, logRank: logRank, coxBinary: coxBinary, wilson: wilson, newcombe: newcombe, summary: summary }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

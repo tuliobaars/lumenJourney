@@ -1,0 +1,297 @@
+---
+title: "The study story"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{The study story}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+The teal app is built for people who analyse data: biostatisticians and
+statistical programmers. The **study story** is built for everyone else:
+clinicians, study leadership and other stakeholders who know the disease and
+the trial inside out but do not want to drive an analysis tool.
+
+It is a single, scrolling page that tells the study from start to finish and
+lets readers explore as they go:
+
+| Chapter | What the reader sees |
+|---|---|
+| Hero | Study name, number of patients, groups, countries, median follow-up; disease-area chips to reshape the study |
+| At a glance | The headline results in plain language ("39% lower risk of death"), with the groups to compare |
+| The journey | One dot per patient. As the reader scrolls, the dots regroup by treatment, then show balance, response, survival and side effects |
+| Who took part | Age and sex pyramid, countries, a visual "Table 1" of baseline characteristics, patient flow (completed, discontinued and why) |
+| Did it work? | Kaplan-Meier curves with a plain-language verdict per comparison, subgroup forest plot, response, quality of life |
+| Was it safe? | Adverse event overview, adverse events by term with risk differences, labs and vital signs over time |
+| Explore | "Show *Y* across *X* coloured by *Z*": the right chart for any two characteristics or outcomes |
+| About | Data source, populations, methods and caveats |
+
+Everything updates instantly when readers **filter** the patients (the pill at
+the bottom of the screen: sex, age, region, biomarker, ...). A click on a
+subgroup in the forest plot, or on a country, focuses the whole page on it.
+Any dot opens that patient's record (outcomes, timeline, adverse events, lab
+values). **Share** copies a link to the exact view, and **Save** downloads the
+current view as a single HTML file. The story opens in **dark mode**
+(`theme = "light"` or `"auto"` to change it); readers can switch with the
+button in the top bar, and their choice is remembered.
+
+## Three outputs, one story
+
+```{r}
+library(lumen)
+
+# 1. A single self-contained HTML file: e-mail it, put it on the intranet.
+#    No server, no internet connection, no R needed to open it.
+export_story_html("study-story.html")
+
+# 2. A Shiny app: the same page, plus uploading your own ADaM files.
+run_story()
+
+# 3. A Quarto document: add your own commentary, render to HTML.
+story_quarto("reports")   # creates reports/lumen-story.qmd
+# then, in a terminal:  quarto render reports/lumen-story.qmd
+```
+
+All three embed the same front end (`inst/story/`: one CSS and one JavaScript
+file, no external libraries or CDNs), the same disease areas
+(`inst/story/profiles.json`) and the same data payload (`story_data()`), so
+they show the same numbers and offer the same **Study setup**. From the
+project folder, `shiny::runApp("app_story.R")` launches the Shiny version (like
+`app.R` does for the teal app).
+
+## Password
+
+All three outputs open with a password box, the story out of focus behind it
+(the password is `"health"` unless you choose another). Readers type it once
+per browser tab.
+
+```{r}
+export_story_html("study.html", password = "sunrise-2025")
+run_story(password = "sunrise-2025")
+options(lumen.story_password = "sunrise-2025")  # for every output, incl. Quarto
+export_story_html("open.html", password = NULL)  # no password
+```
+
+In the Quarto template it is the `password` parameter (`""` for none).
+
+How safe is it? The page only holds a salted SHA-256 hash of the password,
+never the password itself. **Shiny** checks it on the server: until it is
+right, the page only shows a simulated stand-in study (nothing from your
+data) and the server refuses uploads and folders. The **HTML file** and the
+**Quarto document** are files that hold the data, so their lock is a courtesy
+that keeps casual readers out, not encryption: share them only with people
+who may see the data, and use the Shiny app (behind your organisation's
+sign-in, e.g. Posit Connect) for confidential studies. Files saved from the
+page keep the password.
+
+## The study setup: reshape the study in a moment
+
+Every story has a **Study setup** button (top bar) and, on the first screen,
+chips to switch the disease area. The panel offers:
+
+| Option | Choices |
+|---|---|
+| Disease area | Oncology, Cardiology, Neurology, Immunology, Infectious disease, Metabolism, or none (generic labels) |
+| Where the patients come from | Simulated (generated in the browser) or the data in the file (e.g. the bundled random.cdisc.data study) |
+| Number of patients | 20 to 1,500. With the synthetic data in the file, up to its size is a random subset and more are simulated; real data: a subset, never padded |
+| Random seed | The same seed always gives the same study |
+| Treatment groups | 2, 3 or 4, placebo included |
+| Allocation | The study design (e.g. 2:1), equal, or 2:1 versus placebo |
+| Countries | Automatic (at least one country per 10 patients) or a number |
+| Treatment effect | None, weaker, as designed, stronger |
+| Names | Your own study and drug names |
+| Your own data | Upload or load ADaM files (Shiny); how to do it in R (HTML and Quarto) |
+
+The study is rebuilt in the reader's browser: about 50 milliseconds for 400
+patients, about 0.2 s for 1,500, the largest study (the synthetic generator of
+*random.cdisc.data* takes many minutes for the same). It works the same in the
+app, the Quarto document and the HTML file, and the **Share** link and the
+**Save** file keep the setup: they reopen the very same study, still
+configurable.
+
+The same options are available from R with `story_setup()`:
+
+```{r}
+story_profiles()                                        # the disease areas
+
+export_story_html("cardia-hf.html",
+  setup = story_setup("cardiology", patients = 612, arms = 4, countries = 23,
+                      allocation = "equal", effect = "stronger",
+                      drug = "Lumenib", study_name = "LUMEN-HEART", simulate = TRUE))
+
+run_story(setup = story_setup("neurology", patients = 1234, simulate = TRUE))
+options(lumen.story_setup = story_setup("immunology"))  # default for every story
+```
+
+With `simulate = TRUE` the file holds no patients at all (the browser
+generates them), so it is small (about 350 KB). Without it, the story uses
+the data (by default the bundled *random.cdisc.data* study prepared by the
+teal app's pipeline) and builds the fictitious study from those patients.
+
+## The disease areas
+
+The synthetic *random.cdisc.data* study has generic labels ("A: Drug X",
+strata "A"/"B"/"C", biomarker "LOW"/"HIGH") and, by design, no treatment
+effect. A **disease area** turns it into a fictitious but realistic study, for
+the story only (the teal app keeps the original data):
+
+| Area | Study | Disease | Design (default) | Patients | Age, women | Follow-up |
+|---|---|---|---|---|---|---|
+| `oncology` | HORIZON-Lung | Advanced NSCLC | Phase 3, zenocitinib + chemo vs placebo + chemo, 2:1 | 386 | 64, 36% | ~5 years |
+| `cardiology` | CARDIA-HF | Heart failure (HFrEF) | Phase 3, cardiorenix / + veltagliflozin / placebo, 1:1:1 | 373 | 66, 27% | ~3 years |
+| `neurology` | NEUROVISTA-AD | Early Alzheimer's disease | Phase 3, memantrix / + taurenib / placebo, 1:1:1 | 358 | 72, 56% | ~2 years |
+| `immunology` | RESOLVE-RA | Rheumatoid arthritis | Phase 3 dose-ranging, immunaxib 7.5 / 15 / 30 mg / placebo, 1:1:1:1 | 391 | 55, 78% | ~1 year |
+| `infectious_disease` | CURE-B | Chronic hepatitis B | Phase 2b, virabexin / + pegatrion / placebo, 2:2:1 | 238 | 45, 36% | ~2 years |
+| `metabolic` | BALANCE-T2D | Obesity with type 2 diabetes | Phase 3 dose-ranging, glucadrin 5 / 15 mg / placebo, 1:1:1 | 379 | 57, 52% | ~3 years |
+
+A disease area sets:
+
+* **design**: the patients are *re-randomised* into the study's own treatment
+  groups (stratified by the first stratification factor). The synthetic
+  patients are exchangeable between arms, so this is simply a new
+  randomisation; it also removes any incidental differences between the
+  original arms. Each area has four candidate groups (for example a lower
+  dose or a combination), used in order when more groups are chosen; an
+  extra group borrows the effects of a related one, scaled;
+* **population**: age and sex distributions of the disease; race and
+  ethnicity drawn from each patient's country;
+* **countries**: at least one country per 10 patients (a little more, so
+  the numbers are not round), from a pool of 78 countries: first the
+  countries typical of the disease area, then more by region. No country
+  enrols more than about a tenth of the patients;
+* **labels**: treatments, stratification factors (histology, NYHA class,
+  prior biologics, ...), biomarkers (PD-L1, NT-proBNP, amyloid PET, ...),
+  endpoints, response criteria (RECIST, NYHA class, ACR20, HBsAg loss, weight
+  loss), questionnaires and adverse event terms;
+* **rates**: realistic event rates per endpoint, placebo-level response
+  rates and reasons for leaving the study (deaths come from the death
+  endpoint; adverse-event dropouts are more frequent where the drug's safety
+  profile says so);
+* **showcase effects**: clear benefits, results with no clear difference
+  (often all-cause death) and harms (in NEUROVISTA-AD adding taurenib is
+  *worse* than placebo; in CURE-B pegatrion causes more hepatic flares).
+  Effects are exact rather than left to chance, so they hold for any seed.
+
+The story says that the study is fictitious (badge, first screen and "About
+this story") and lists the effects that were added. Real study data are
+never relabelled.
+
+## Your own study data
+
+Point the story at a folder of ADaM datasets, one file per dataset named
+after it: parquet, SAS (`.sas7bdat`, `.xpt`) or csv (`adsl.sas7bdat`,
+`adae.parquet`, `adtte_adam.xpt`, ...). Only ADSL (with `USUBJID` and `ARM`)
+is required; the story shows what the other datasets allow (ADTTE, ADRS, ADAE,
+ADLB, ADVS, ADEG, ADQS).
+
+```{r}
+export_story_html("study.html", data_dir = "path/to/adam")
+run_story(data_dir = "path/to/adam")
+story_quarto("reports")   # then set data_dir in its YAML parameters
+```
+
+In the Shiny app readers can also **upload** the files (Study setup, "Your own
+study data"), up to `max_upload_mb`. Loading a **folder by path** is offered
+only when the app runs on the reader's own computer, or within `data_root`:
+
+```{r}
+run_story(data_root = "/data/studies")   # e.g. on a server: only subfolders of /data/studies
+run_story(uploads = FALSE)
+```
+
+The teal app's data pipeline is also available: `source = "bundled"`,
+`"synthetic"` or `"parquet"` (see `vignette("data-sources")`).
+
+## Telling your story
+
+```{r}
+export_story_html(
+  "story.html",
+  title = "Drug X in advanced disease",            # kept whatever the disease area
+  subtitle = "What we learned from 400 patients.",
+  notes = list(
+    overview = "The primary endpoint was overall survival.",
+    efficacy = "Combination therapy showed the clearest benefit.\n\nThe effect was consistent across subgroups.",
+    safety = "No new safety signals were identified."
+  ),
+  params = c("ALT", "CRP", "SYSBP", "DIABP"),      # measurements in the over-time charts
+  teal_url = "https://connect.example.com/lumen"   # link to the full teal app
+)
+```
+
+Notes appear as "Note from the study team" cards in the chapter they belong
+to (`overview`, `journey`, `population`, `efficacy`, `safety`, `explore`).
+The story opens in **dark mode** (`theme = "light"` or `"auto"`). The same
+settings are available as options (see `?lumen_options`), so `run_story()`
+and the Quarto template pick them up too.
+
+## How the numbers are calculated
+
+All statistics are computed in the browser from the payload, which makes every
+interaction instant and lets the HTML file work offline:
+
+| Result | Method |
+|---|---|
+| Survival curves, medians | Kaplan-Meier; Greenwood variance, "plain" 95% CI (as `survival::survfit(conf.type = "plain")`) |
+| Hazard ratio | Cox proportional hazards, one binary treatment covariate, Efron ties (as `survival::coxph()` default); unstratified |
+| p-value for survival | Log-rank test |
+| Rates (response, adverse events) | Wilson 95% CI |
+| Differences in rates | Newcombe hybrid score 95% CI |
+| Means over time | Mean with 95% t-interval |
+| Explorer | Pearson correlation, Kruskal-Wallis, chi-square |
+
+The verdicts are worded from the confidence interval: "x% lower risk" only
+when the whole interval is below 1, "no clear difference" when it includes 1.
+
+These implementations are checked against independent references (scipy and
+a brute-force Efron likelihood) by `tools/story-dev/check-stats.mjs`. The
+package tests (`tests/testthat/test-story.R`) check, on every data scenario,
+that the payload reproduces the ADaM counts (patients per arm, responders,
+events, adverse event incidence).
+
+Results are unstratified and meant for communication and exploration. The
+validated outputs of the statistical analysis plan (for example the stratified
+analyses in the teal app's efficacy modules) remain the reference.
+
+## Size and speed
+
+The payload is compact and column-oriented. For the bundled study (400
+patients) the HTML file is about 1 MB; with `simulate = TRUE` about 350 KB.
+A 1,500-patient study stays fast (filters re-render in well under a second).
+With your own data, the file grows with patients x measurement parameters x
+visits, so `story_data()` keeps the first 12 parameters of each measurement
+dataset by default; pick the ones that matter with `params`.
+
+## Payload layout
+
+`story_data()` returns (and `story_json()` serialises) a list:
+
+| Element | Content |
+|---|---|
+| `meta` | Study ID, number of patients, data source, settings, notes |
+| `arms` | Arm labels: planned `ARM` levels, then any extra `ACTARM` levels |
+| `subjects` | One entry per `ADSL` row: `id`, `arm`, `actarm`, `saf`, `itt` and `vars` (the selected `ADSL` columns, categorical ones as 0-based codes + levels) |
+| `tte` | Per `ADTTE` parameter: `time`, `event`, aligned with `subjects` |
+| `rsp` | Per `ADRS` parameter with one record per subject: response category codes, responder categories |
+| `ae` | One entry per `ADAE` record: subject, term, body system, grade, serious, related, withdrawn, onset and end day |
+| `meas`, `qs` | Per `ADLB`/`ADVS`/`ADEG` and `ADQS` parameter: subject, visit, value, change from baseline, normal range indicator |
+
+`meta$setup` holds the study setup (`story_setup()`), which the page applies.
+
+## Developing the front end
+
+The front end can be developed without R: `tools/story-dev/` builds the page
+exactly like `story_html()` from a mock payload (shaped like the
+*random.cdisc.data* study) and tests the study engine:
+
+```
+node tools/story-dev/build.mjs story.html --area=cardiology --patients=612 --arms=4
+node tools/story-dev/test-engine.mjs      # study engine: designs, countries, effects
+node tools/story-dev/check-stats.mjs      # statistics vs scipy
+```
+
+To get a payload from real data: `writeLines(story_json(story_data(lumen)), "payload.json")`.

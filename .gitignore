@@ -3,7 +3,6 @@
 .RData
 .Ruserdata
 cache/*
-renv/*
 *.DS_Store*
 .git/*
 inst/doc
@@ -11,3 +10,9 @@ inst/doc
 /Meta/
 docs/
 __MACOSX/
+._*
+# Quarto renders (e.g. of inst/quarto/lumen-story.qmd in place)
+.quarto/
+inst/quarto/*.html
+inst/quarto/*_files/
+*.knit.md

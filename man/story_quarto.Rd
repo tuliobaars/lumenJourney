@@ -26,7 +26,7 @@ story_quarto_block(data = story_data())
 Quarto command-line tool)?}
 
 \item{params}{Named list of parameters passed to the render, e.g.
-\code{list(source = "synthetic", N = 300, seed = 4)}.}
+\code{list(area = "cardiology", patients = 612, arms = 4)}.}
 
 \item{data}{Payload from \code{\link[=story_data]{story_data()}}.}
 }
@@ -37,8 +37,10 @@ a raw HTML block (\code{knit_asis}) for a Quarto or R Markdown chunk.
 }
 \description{
 Copies the story template \code{lumen-story.qmd} into \code{dir}. Edit its YAML
-parameters (data source, title) and add your own commentary as \code{notes},
-then render it with Quarto: the result is a self-contained HTML file.
+parameters (study setup: disease area, patients, groups, countries, ...;
+or \code{data_dir} for your own ADaM files) and add your own commentary as
+\code{notes}, then render it with Quarto: the result is a self-contained HTML
+file, with the same Study setup panel as the app.
 Inside the document the story is inserted with \code{\link[=story_quarto_block]{story_quarto_block()}}.
 }
 \examples{

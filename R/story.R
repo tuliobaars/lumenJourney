@@ -1,12 +1,14 @@
 # Study story: one front end (inst/story/), three outputs.
 #
 #   export_story_html()  a single self-contained .html file (no server, no CDN)
-#   run_story()          a Shiny app (adds: generate a new synthetic study live)
+#   run_story()          a Shiny app (adds: upload or load your own ADaM files)
 #   story_quarto()       a Quarto document (.qmd) rendering to self-contained HTML
 #
 # All three embed the same HTML fragment from story_html(): the front end
-# (CSS + JavaScript, no external dependencies) and the JSON payload from
-# story_data().
+# (CSS + JavaScript, no external dependencies), the disease-area profiles and
+# the JSON payload from story_data(). The Study setup panel (disease area,
+# patients, groups, countries, ...) works the same in all three: the study is
+# built in the browser.
 
 #' The study story as HTML
 #'
@@ -38,6 +40,8 @@ story_html <- function(data = story_data(), standalone = TRUE, mode = c("html", 
     "<noscript><p style=\"padding:40px;font:16px system-ui\">This study story needs JavaScript.</p></noscript>",
     "</div>\n",
     "<style id=\"lumen-story-css\">\n", story_asset("lumen-story.css"), "\n</style>\n",
+    "<script type=\"application/json\" id=\"lumen-story-profiles\">",
+    gsub("<", "\\u003c", story_asset("profiles.json"), fixed = TRUE), "</script>\n",
     "<script type=\"application/json\" id=\"lumen-story-data\">", json, "</script>\n",
     "<script id=\"lumen-story-js\">\n", story_asset("lumen-story.js"), "\n</script>\n"
   )
@@ -57,30 +61,45 @@ story_html <- function(data = story_data(), standalone = TRUE, mode = c("html", 
 #'
 #' Writes one self-contained `.html` file: data, styles and code inline, no
 #' server and no internet connection needed. Share it by e-mail, on an
-#' intranet or in a document system; it opens in any modern browser.
+#' intranet or in a document system; it opens in any modern browser. Readers
+#' can still change the study setup in it (disease area, patients, treatment
+#' groups, countries, ...).
 #'
 #' @inheritParams load_lumen_data
+#' @inheritParams story_data
 #' @param file Output file.
-#' @param data Payload from [story_data()]; by default built from `source`,
-#'   `synthetic` and `parquet_dir`.
+#' @param data Payload from [story_data()]; by default built from `setup` and
+#'   the data (`data_dir`, or `source`, `synthetic` and `parquet_dir`).
 #' @param open Open the file in the browser afterwards?
-#' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`).
+#' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`,
+#'   `password`: the file opens with a password box, `"health"` by default).
 #' @return Invisibly, the path of the written file.
 #' @seealso [run_story()], [story_quarto()]
 #' @examples
 #' \donttest{
 #' f <- export_story_html(file.path(tempdir(), "study.html"), open = FALSE)
 #' file.size(f)
+#' # a simulated heart-failure study with 612 patients and 4 treatment groups
+#' export_story_html(file.path(tempdir(), "cardia.html"), open = FALSE,
+#'                   setup = story_setup("cardiology", patients = 612, arms = 4, simulate = TRUE))
+#' }
+#' \dontrun{
+#' # your own ADaM files (parquet, sas7bdat, xpt or csv)
+#' export_story_html("study.html", data_dir = "path/to/adam")
 #' }
 #' @export
 export_story_html <- function(file = "lumen-story.html",
+                              setup = getOption("lumen.story_setup", story_setup()),
+                              data_dir = NULL,
                               source = getOption("lumen.data_source", "bundled"),
                               synthetic = getOption("lumen.synthetic", list()),
                               parquet_dir = getOption("lumen.parquet_dir", "cache"),
                               data = NULL,
                               open = interactive(),
                               ...) {
-  if (is.null(data)) data <- story_data(source = source, synthetic = synthetic, parquet_dir = parquet_dir, ...)
+  if (is.null(data)) {
+    data <- story_data(source = source, synthetic = synthetic, parquet_dir = parquet_dir, setup = setup, data_dir = data_dir, ...)
+  }
   html <- story_html(data, standalone = TRUE, mode = "html")
   dir.create(dirname(file), showWarnings = FALSE, recursive = TRUE)
   writeBin(charToRaw(enc2utf8(as.character(html))), file)
@@ -91,83 +110,167 @@ export_story_html <- function(file = "lumen-story.html",
 
 #' Run the study story as a Shiny app
 #'
-#' The story as a Shiny app. Compared with the HTML file it adds a "Study
-#' data" panel: pick the therapeutic area of the fictitious study
-#' ([story_profiles()]), switch to the bundled data or generate a brand-new
-#' synthetic study (number of patients, seed) live; the page re-animates with
-#' the new data. Every view can still be saved as a standalone HTML file from
-#' the page.
+#' The story as a Shiny app. Everything the HTML file does (the "Study setup"
+#' panel rebuilds fictitious studies in the browser in a moment), plus your
+#' own data: readers can upload ADaM files (parquet, sas7bdat, xpt, csv) or,
+#' when allowed, load a folder on the server. Every view can still be saved
+#' as a standalone HTML file from the page.
 #'
-#' For security, browsers can only request the sources listed in `allow`;
-#' the parquet folder is fixed when the app is launched.
+#' For security, reading folders on the server is only offered when the app
+#' runs on the reader's own computer (localhost) or inside `data_root`.
+#'
+#' With a `password` (default `"health"`), the page first shows a simulated
+#' stand-in study, out of focus behind a password box; the server checks the
+#' password and only then sends the study (and accepts uploads or folders).
 #'
 #' @inheritParams load_lumen_data
-#' @param allow Data sources the page may switch to: any of `"bundled"`,
-#'   `"synthetic"` (and `"parquet"`, the folder given at launch). Use
-#'   `character(0)` to hide the panel.
-#' @param max_n Largest synthetic study the page may request.
+#' @inheritParams story_data
+#' @param data_dir Folder with your own ADaM files to open the app with (see
+#'   [story_data()]); otherwise the app opens with `source`.
+#' @param uploads Let readers upload ADaM files?
+#' @param data_root Folder whose subfolders readers may load by path (also
+#'   on a server). `NULL`: folders can only be loaded when the app runs on
+#'   localhost.
+#' @param max_upload_mb Largest total upload, in MB.
+#' @param max_n Largest number of simulated patients readers may ask for
+#'   (at most 1500).
+#' @param password Password to open the app (default `"health"`, option
+#'   `lumen.story_password`); `NULL` or `""` for none. Checked on the server.
+#'   Saved copies of the story keep it (as a hash).
 #' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`).
 #' @return A `shiny.appobj`; it starts when printed (like [run_app()]).
 #' @examples
 #' \dontrun{
 #' run_story()
-#' run_story(source = "synthetic", synthetic = list(N = 600, seed = 11))
-#' run_story(source = "parquet", parquet_dir = "path/to/adam", allow = "parquet")
+#' run_story(setup = story_setup("neurology", patients = 1234, simulate = TRUE))
+#' run_story(data_dir = "path/to/adam")
+#' run_story(data_root = "/data/studies", uploads = FALSE)
+#' run_story(password = "a-better-password")
+#' run_story(password = NULL) # no password
 #' }
 #' @export
-run_story <- function(source = getOption("lumen.data_source", "bundled"),
+run_story <- function(setup = getOption("lumen.story_setup", story_setup()),
+                      data_dir = NULL,
+                      source = getOption("lumen.data_source", "bundled"),
                       synthetic = getOption("lumen.synthetic", list()),
                       parquet_dir = getOption("lumen.parquet_dir", "cache"),
-                      allow = c("bundled", "synthetic"),
+                      uploads = TRUE,
+                      data_root = NULL,
+                      max_upload_mb = 500,
                       max_n = 1500L,
+                      password = getOption("lumen.story_password", "health"),
                       ...) {
-  allow <- intersect(allow, lumen_data_sources())
+  if (!inherits(setup, "lumen_story_setup")) setup <- do.call(story_setup, as.list(setup))
   story_args <- list(...)
+  locked <- !is.null(story_lock(password)) # also validates the password
+  max_n <- suppressWarnings(as.integer(max_n)[1])
+  max_n <- if (is.na(max_n)) 1500L else max(20L, min(max_n, 1500L))
   launch <- lumen_source_config(source, synthetic, parquet_dir)
+  if (!is.null(data_root)) data_root <- normalizePath(data_root, winslash = "/", mustWork = TRUE)
 
-  build <- function(lumen, profile = NULL) {
-    args <- story_args
-    if (!is.null(profile)) args$profile <- profile
-    data <- do.call(story_data, c(list(lumen = lumen), args))
+  build <- function(lumen = NULL, dir = NULL, folder_ok = FALSE, study_setup = setup) {
+    data <- do.call(story_data, c(list(lumen = lumen, data_dir = dir, setup = study_setup, password = NULL), story_args))
     data$meta$mode <- "shiny"
-    data$meta$shiny <- list(allow = I(allow), max_n = max_n, profiles = story_profiles()[c("profile", "area", "study", "disease")])
+    data$meta$shiny <- list(
+      max_n = max_n, upload = isTRUE(uploads), folder = isTRUE(folder_ok),
+      data_root = data_root, max_upload_mb = max_upload_mb
+    )
+    # files saved from the page keep the password (as a hash)
+    if (locked) data$meta$lock <- story_lock(password)
+    data
+  }
+  # your own data always opens as it is (area "auto" = none for real data)
+  data_setup <- story_setup("auto", seed = story_or(setup$seed, 20250101L))
+  study <- function(folder_ok) {
+    if (!is.null(data_dir)) {
+      build(dir = data_dir, folder_ok = folder_ok, study_setup = data_setup)
+    } else if (isTRUE(setup$source == "simulated")) {
+      build(folder_ok = folder_ok)
+    } else {
+      build(lumen = load_lumen_data(launch$source, launch$synthetic, launch$parquet_dir, cache_global = FALSE), folder_ok = folder_ok)
+    }
+  }
+  # locked: the page opens with a simulated stand-in (no data of the study),
+  # out of focus behind the password box; the server sends the study once the
+  # password is right
+  stand_in <- function(folder_ok) {
+    simulated <- setup
+    simulated$source <- "simulated"
+    data <- build(folder_ok = folder_ok, study_setup = simulated)
+    data$meta$lock <- list(server = TRUE, title = story_or(story_args[["title"]], NULL))
     data
   }
 
   ui <- function(req) {
-    lumen <- load_lumen_data(launch$source, launch$synthetic, launch$parquet_dir, cache_global = FALSE)
-    story_shiny_ui(build(lumen))
+    folder_ok <- !is.null(data_root) || story_is_local(req$HTTP_HOST)
+    story_shiny_ui(if (locked) stand_in(folder_ok) else study(folder_ok))
   }
 
   server <- function(input, output, session) {
+    folder_allowed <- function() !is.null(data_root) || story_is_local(session$clientData$url_hostname)
+    unlocked <- !locked # per session
+    attempts <- 0L
+    shiny::observeEvent(input$lumen_story_auth, {
+      if (!unlocked) {
+        attempts <<- attempts + 1L
+        if (attempts > 20L) {
+          session$sendCustomMessage("lumen-story-auth", list(ok = FALSE, message = "Too many attempts. Reload the page to try again."))
+          session$close()
+          return(invisible())
+        }
+        if (!story_password_ok(input$lumen_story_auth[["password"]], password)) {
+          session$sendCustomMessage("lumen-story-auth", list(ok = FALSE, message = "That is not the password. Try again."))
+          return(invisible())
+        }
+        unlocked <<- TRUE
+      }
+      msg <- tryCatch(
+        list(ok = TRUE, json = as.character(story_json(study(folder_allowed())))),
+        error = function(e) list(ok = FALSE, message = conditionMessage(e))
+      )
+      session$sendCustomMessage("lumen-story-auth", msg)
+    })
+    reply <- function(nonce, make) {
+      if (!unlocked) {
+        session$sendCustomMessage("lumen-story-data", list(ok = FALSE, nonce = nonce, message = "Enter the password first."))
+        return(invisible())
+      }
+      msg <- tryCatch(
+        list(ok = TRUE, nonce = nonce, json = as.character(story_json(make()))),
+        error = function(e) list(ok = FALSE, nonce = nonce, message = conditionMessage(e))
+      )
+      session$sendCustomMessage("lumen-story-data", msg)
+    }
     shiny::observeEvent(input$lumen_story_request, {
       request <- input$lumen_story_request
-      reply <- tryCatch(
-        {
-          config <- story_request_config(request, launch, allow, max_n)
-          lumen <- load_lumen_data(
-            config$source, config$synthetic, config$parquet_dir,
-            cache_global = FALSE,
-            cache_dir = file.path(lumen_cache_dir_default(), "story"),
-            memory_env = story_memory
-          )
-          profile <- story_request_profile(request$profile)
-          list(ok = TRUE, nonce = request$nonce, json = as.character(story_json(build(lumen, profile))))
-        },
-        error = function(e) list(ok = FALSE, nonce = request$nonce, message = conditionMessage(e))
-      )
-      session$sendCustomMessage("lumen-story-data", reply)
+      if (identical(request$action, "folder")) {
+        reply(request$nonce, function() {
+          dir <- story_request_folder(request$path, data_root, folder_allowed())
+          build(dir = dir, folder_ok = TRUE, study_setup = data_setup)
+        })
+      }
+    })
+    shiny::observeEvent(input$lumen_story_files, {
+      reply(NULL, function() {
+        if (!isTRUE(uploads)) stop("[lumen] Uploads are switched off in this app.", call. = FALSE)
+        build(dir = story_upload_dir(input$lumen_story_files), folder_ok = folder_allowed(), study_setup = data_setup)
+      })
     })
   }
 
-  shiny::shinyApp(ui, server)
+  shiny::shinyApp(ui, server, onStart = function() {
+    old <- options(shiny.maxRequestSize = max_upload_mb * 1024^2)
+    shiny::onStop(function() options(old))
+  })
 }
 
 #' Create (and optionally render) the study story Quarto document
 #'
 #' Copies the story template `lumen-story.qmd` into `dir`. Edit its YAML
-#' parameters (data source, title) and add your own commentary as `notes`,
-#' then render it with Quarto: the result is a self-contained HTML file.
+#' parameters (study setup: disease area, patients, groups, countries, ...;
+#' or `data_dir` for your own ADaM files) and add your own commentary as
+#' `notes`, then render it with Quarto: the result is a self-contained HTML
+#' file, with the same Study setup panel as the app.
 #' Inside the document the story is inserted with [story_quarto_block()].
 #'
 #' @param dir Folder receiving the `.qmd` file.
@@ -176,7 +279,7 @@ run_story <- function(source = getOption("lumen.data_source", "bundled"),
 #' @param render Render it right away (needs the 'quarto' R package and the
 #'   Quarto command-line tool)?
 #' @param params Named list of parameters passed to the render, e.g.
-#'   `list(source = "synthetic", N = 300, seed = 4)`.
+#'   `list(area = "cardiology", patients = 612, arms = 4)`.
 #' @param data Payload from [story_data()].
 #' @return `story_quarto()`: invisibly, the path of the `.qmd` file (or of the
 #'   rendered HTML when `render = TRUE`). `story_quarto_block()`: the story as
@@ -214,10 +317,6 @@ story_quarto_block <- function(data = story_data()) {
 
 # ---- Internal ----------------------------------------------------------------
 
-# Session memory cache for data requested from the story page (kept apart from
-# the teal app's cache so switching data in the story does not evict it).
-story_memory <- new.env(parent = emptyenv())
-
 #' Shiny page: the story fragment plus the Shiny bridge (no Bootstrap)
 #' @noRd
 story_shiny_ui <- function(data) {
@@ -228,6 +327,12 @@ story_shiny_ui <- function(data) {
       htmltools::tags$meta(name = "color-scheme", content = "light dark")
     ),
     story_html(data, standalone = FALSE, mode = "shiny"),
+    # the page's "Choose files" button opens this (hidden) Shiny file input
+    htmltools::div(
+      style = "position:absolute;left:-10000px;top:0;width:1px;height:1px;overflow:hidden",
+      `aria-hidden` = "true",
+      shiny::fileInput("lumen_story_files", NULL, multiple = TRUE, accept = c(".parquet", ".sas7bdat", ".xpt", ".csv"))
+    ),
     htmltools::tags$script(htmltools::HTML(story_asset("lumen-story-shiny.js")))
   )
 }
@@ -241,38 +346,41 @@ story_asset <- function(name) {
 #' @noRd
 story_page_title <- function(data) {
   meta <- data$meta
-  paste0(story_or(meta$title, paste(story_or(meta$study_id, "Study"), "study")), " \u00b7 Lumen")
+  # [[ ]]: exact names (`$` matches partially, e.g. `title` -> `title_*`)
+  id <- story_or(meta[["study_id"]], "Study")
+  paste0(story_or(meta[["title"]], if (identical(id, "Study")) "Study story" else paste(id, "study")), " \u00b7 Lumen")
 }
 
-#' Validate the study profile requested by the story page (NULL: keep the default)
+#' Is the app opened on the computer that runs it?
 #' @noRd
-story_request_profile <- function(profile) {
-  if (is.null(profile) || identical(profile, "")) return(NULL)
-  profile <- as.character(profile)
-  if (length(profile) != 1 || !profile %in% c("auto", "none", story_profiles()$profile)) {
-    stop("[lumen] Unknown study profile.", call. = FALSE)
-  }
-  profile
+story_is_local <- function(host) {
+  isTRUE(grepl("^(127\\.0\\.0\\.1|localhost|::1|\\[::1\\])(:[0-9]+)?$", story_or(host, "")))
 }
 
-#' Validate a data request sent from the story page
+#' Validate a folder requested by the story page
 #' @noRd
-story_request_config <- function(request, launch, allow, max_n = 1500L) {
-  src <- as.character(story_or(request$source, ""))
-  if (length(src) != 1 || !src %in% allow) {
-    stop("[lumen] This data source is not available here.", call. = FALSE)
+story_request_folder <- function(path, data_root = NULL, allowed = FALSE) {
+  if (!isTRUE(allowed)) {
+    stop("[lumen] Loading folders is only possible when the app runs on your computer (or inside its data_root).", call. = FALSE)
   }
-  if (src == "synthetic") {
-    N <- suppressWarnings(as.integer(request$N))
-    seed <- suppressWarnings(as.integer(request$seed))
-    if (length(N) != 1 || is.na(N) || N < 20 || N > max_n) {
-      stop(sprintf("[lumen] Number of patients must be between 20 and %d.", max_n), call. = FALSE)
-    }
-    if (length(seed) != 1 || is.na(seed)) stop("[lumen] The seed must be a whole number.", call. = FALSE)
-    return(lumen_source_config("synthetic", list(N = N, seed = seed)))
+  path <- as.character(story_or(path, ""))
+  if (length(path) != 1 || !nzchar(path)) stop("[lumen] Please give a folder.", call. = FALSE)
+  full <- normalizePath(path.expand(path), winslash = "/", mustWork = FALSE)
+  if (!dir.exists(full)) stop("[lumen] Folder not found: ", path, call. = FALSE)
+  if (!is.null(data_root) && !(full == data_root || startsWith(full, paste0(sub("/$", "", data_root), "/")))) {
+    stop("[lumen] The folder must be inside ", data_root, ".", call. = FALSE)
   }
-  if (src == "parquet") {
-    return(lumen_source_config("parquet", parquet_dir = story_or(launch$parquet_dir, "cache")))
-  }
-  lumen_source_config("bundled")
+  full
+}
+
+#' Uploaded files (Shiny fileInput) into a folder, with their original names
+#' @noRd
+story_upload_dir <- function(files) {
+  if (!is.data.frame(files) || !nrow(files)) stop("[lumen] No files received.", call. = FALSE)
+  ok <- grepl("\\.(parquet|sas7bdat|xpt|csv)$", files$name, ignore.case = TRUE)
+  if (!any(ok)) stop("[lumen] Please upload parquet, sas7bdat, xpt or csv files.", call. = FALSE)
+  dir <- tempfile("lumen-upload-")
+  dir.create(dir)
+  file.copy(files$datapath[ok], file.path(dir, basename(files$name[ok])))
+  dir
 }

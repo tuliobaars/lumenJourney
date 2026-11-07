@@ -6,7 +6,7 @@
 ^LICENSE\.md$
 ^README\.Rmd$
 ^app\.R$
-^story\.R$
+^app_story\.R$
 ^tools$
 ^R/_disable_autoload\.R$
 ^cache$
@@ -17,3 +17,8 @@
 ^\.git$
 ^\.gitignore$
 \.DS_Store$
+^__MACOSX$
+^\.quarto$
+^inst/quarto/\.quarto$
+^inst/quarto/.*\.html$
+^inst/quarto/.*_files$

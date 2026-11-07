@@ -98,7 +98,7 @@ local_lumen_options <- function(env = parent.frame()) {
       lumen.story_primary_response = NULL,
       lumen.story_params = NULL,
       lumen.teal_url = NULL,
-      lumen.story_profile = NULL,
+      lumen.story_setup = NULL,
       lumen.story_theme = NULL
     ),
     .local_envir = env

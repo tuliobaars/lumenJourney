@@ -13,8 +13,9 @@ Description: Combines the exploratory, safety and efficacy 'teal.gallery'
     or intent-to-treat). A study story presents the same data to
     non-technical audiences (clinicians, study leadership, stakeholders) as an
     animated, interactive one-page narrative, available as a Shiny app, a
-    Quarto document and a single self-contained HTML file; its statistics are
-    computed in the browser, so it needs no server.
+    Quarto document and a single self-contained HTML file; its statistics
+    and its fictitious study designs are computed in the browser, so it needs
+    no server. The story also reads your own ADaM files (parquet, SAS, csv).
 License: MIT + file LICENSE
 Encoding: UTF-8
 Language: en-US
@@ -22,6 +23,7 @@ Depends:
     R (>= 4.1.0)
 Imports:
     bslib (>= 0.6.0),
+    digest,
     dplyr (>= 1.1.0),
     htmltools,
     random.cdisc.data (>= 0.3.16),
@@ -56,6 +58,7 @@ Imports:
     sparkline
 Suggests:
     arrow,
+    haven,
     knitr,
     pkgload,
     quarto,

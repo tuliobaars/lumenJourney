@@ -14,24 +14,26 @@ story_data(
   subtitle = getOption("lumen.story_subtitle"),
   notes = getOption("lumen.story_notes", list()),
   reference_arm = getOption("lumen.story_reference_arm"),
-  primary_endpoint = getOption("lumen.story_primary_endpoint"),
-  primary_response = getOption("lumen.story_primary_response"),
-  profile = getOption("lumen.story_profile", "auto"),
+  primary_endpoint = getOption("lumen.story_primary_endpoint", "OS"),
+  primary_response = getOption("lumen.story_primary_response", "BESRSPI"),
+  setup = getOption("lumen.story_setup", story_setup()),
   theme = getOption("lumen.story_theme", "dark"),
+  data_dir = NULL,
   subject_vars = story_subject_vars(),
   filter_vars = c("SEX", "AGE", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1",
     "STRATA2"),
   subgroup_vars = c("SEX", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"),
   params = getOption("lumen.story_params"),
   max_params = 12L,
-  teal_url = getOption("lumen.teal_url")
+  teal_url = getOption("lumen.teal_url"),
+  password = getOption("lumen.story_password", "health")
 )
 
 story_subject_vars()
 }
 \arguments{
 \item{lumen}{Result of \code{\link[=load_lumen_data]{load_lumen_data()}}. If \code{NULL} (default) it is loaded
-with \code{source}, \code{synthetic} and \code{parquet_dir}.}
+with \code{source}, \code{synthetic} and \code{parquet_dir} (or read from \code{data_dir}).}
 
 \item{source}{Data source: \code{"bundled"}, \code{"synthetic"} or \code{"parquet"}.}
 
@@ -54,21 +56,26 @@ paragraphs.}
 whose name contains "placebo" (or "control"/"standard of care"), otherwise
 the last arm.}
 
-\item{primary_endpoint}{\code{PARAMCD} of the headline time-to-event endpoint.
-\code{NULL} uses the profile's primary endpoint, else \code{"OS"} (falling back to
-the first available).}
+\item{primary_endpoint}{\code{PARAMCD} of the headline time-to-event endpoint
+(falls back to the first available). Disease areas use their own.}
 
-\item{primary_response}{\code{PARAMCD} of the headline response endpoint. \code{NULL}
-uses the profile's, else \code{"BESRSPI"} (falling back to the first one with
-a single record per subject).}
+\item{primary_response}{\code{PARAMCD} of the headline response endpoint (falls
+back to the first one with a single record per subject).}
 
-\item{profile}{Fictitious study profile for synthetic data (see
-\code{\link[=story_profiles]{story_profiles()}}): a profile name, \code{"none"}, or \code{"auto"} (default:
-\code{"oncology"} for the bundled and synthetic sources, none for parquet).}
+\item{setup}{Study setup (\code{\link[=story_setup]{story_setup()}}): disease area, patients,
+treatment groups, countries, effects, names. Readers can change it in the
+story. Default: \code{"auto"} (oncology for synthetic data, none for real
+data).}
 
 \item{theme}{Colour theme the story opens with: \code{"dark"} (default),
 \code{"light"} or \code{"auto"} (follows the reader's system setting). Readers can
 switch; their choice is remembered.}
+
+\item{data_dir}{Folder with your own ADaM datasets, one file per dataset
+named after it (\code{adsl.sas7bdat}, \code{adae.parquet}, \code{adtte.xpt},
+\code{adrs.csv}, ...): parquet, SAS (\code{.sas7bdat}, \code{.xpt}) or csv. Only ADSL is
+required; the story shows what the other datasets allow. Used instead of
+\code{source} when given.}
 
 \item{subject_vars}{ADSL columns exported for filters, subgroups, the
 explorer and patient profiles (missing columns are skipped).}
@@ -86,6 +93,13 @@ when \code{params} is \code{NULL}. The payload grows with patients x parameters 
 visits, so this keeps the story fast and the file small for large studies.}
 
 \item{teal_url}{Optional link to the full teal app, shown in the footer.}
+
+\item{password}{Password that readers enter to open the story (default
+\code{"health"}, option \code{lumen.story_password}); \code{NULL} or \code{""} for no
+password. The page only holds a salted SHA-256 hash of it. In the HTML
+file and the Quarto document the lock is a courtesy (the data are in the
+file); \code{\link[=run_story]{run_story()}} checks the password on the server and only then
+sends the data.}
 }
 \value{
 A list with \code{meta}, \code{arms}, \code{subjects}, \code{tte}, \code{rsp}, \code{ae}, \code{meas}
@@ -103,9 +117,9 @@ Populations follow the teal app: efficacy views use the intent-to-treat
 population (\code{ITTFL == "Y"}) and the planned arm (\code{ARM}); safety views use
 the safety population (\code{SAFFL == "Y"}) and the actual arm (\code{ACTARM}).
 
-With synthetic data, a profile (\code{\link[=story_profiles]{story_profiles()}}) turns the generic study
-into a fictitious one of a therapeutic area, with realistic labels, diverse
-countries and showcase treatment effects. The story says so clearly.
+The payload holds the data as they are, plus the study setup
+(\code{\link[=story_setup]{story_setup()}}). With synthetic data the story builds a fictitious study
+of a disease area from it (\code{\link[=story_profiles]{story_profiles()}}), in the reader's browser.
 }
 \examples{
 \donttest{

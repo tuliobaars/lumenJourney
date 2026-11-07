@@ -1,35 +1,175 @@
 {
- "schema": 2,
- "note": "Fictitious study profiles for the Lumen study story (see ?story_profiles). The synthetic patients are re-randomised into the profile's arms (ratio = allocation weight). Effects, keyed by arm: tte = time multiplier (1.4 is about hazard ratio 0.7; below 1 means harm), rsp rate = share of responders before the effects (placebo level; the same share of patients is moved in every arm), rsp effect = share of an arm's patients moved up (+) or down (-) one response level, ae drop = share of that arm's patients with the term whose events are removed, meas = relative change by the last visit, qs = points added by the last visit. tte rate = target share of all patients with the event (extra events become censored at a later follow-up, equally in all arms). disposition: patients with an event of the endpoint leave the study (endpoint_reason, e.g. DEATH, or a drawn reason); the others get a status by share and, if discontinued, a reason by weight (arm_factor multiplies a reason in some arms). time_scale multiplies all event times. population sets age (mean, sd, range), the age-group cut-off and the share of women.",
+ "schema": 3,
+ "note": "Fictitious study profiles for the Lumen study story (see ?story_profiles). The synthetic patients are re-randomised into the profile's arms: each profile has 4 candidate arms, the study uses the default_arms (or the number chosen in Study setup) in rank order; ratio = allocation weight; an arm with like/strength borrows the effects of another arm, scaled (strength 0.5 = half the effect on the log scale). patients = default number of patients. countries = core countries and their weights; more countries (about one per 10 patients) are added from the pool, regions in the extend order. Effects, keyed by arm: tte = time multiplier (1.4 is about hazard ratio 0.7; below 1 means harm), rsp rate = share of responders before the effects (placebo level; the same share of patients is moved in every arm), rsp effect = share of an arm's patients moved up (+) or down (-) one response level, ae drop = share of that arm's patients with the term whose events are removed, meas = relative change by the last visit, qs = points added by the last visit. tte rate = target share of all patients with the event (extra events become censored at a later follow-up, equally in all arms). disposition: patients with an event of the endpoint leave the study (endpoint_reason, e.g. DEATH, or a drawn reason); the others get a status by share and, if discontinued, a reason by weight (arm_factor multiplies a reason in some arms). time_scale multiplies all event times. population sets age (mean, sd, range), the age-group cut-off and the share of women.",
+ "pool": {
+  "North America": [
+   "USA",
+   "CAN"
+  ],
+  "Latin America": [
+   "BRA",
+   "MEX",
+   "ARG",
+   "COL",
+   "CHL",
+   "PER",
+   "CRI",
+   "GTM",
+   "PAN",
+   "DOM",
+   "ECU",
+   "URY"
+  ],
+  "Europe": [
+   "DEU",
+   "GBR",
+   "FRA",
+   "ESP",
+   "ITA",
+   "POL",
+   "NLD",
+   "BEL",
+   "HUN",
+   "CZE",
+   "AUT",
+   "CHE",
+   "SWE",
+   "DNK",
+   "ROU",
+   "BGR",
+   "GRC",
+   "PRT",
+   "IRL",
+   "FIN",
+   "NOR",
+   "ISR",
+   "TUR",
+   "SRB",
+   "HRV",
+   "SVK",
+   "LTU",
+   "EST",
+   "LVA",
+   "SVN",
+   "GEO"
+  ],
+  "Asia-Pacific": [
+   "JPN",
+   "CHN",
+   "KOR",
+   "AUS",
+   "TWN",
+   "IND",
+   "THA",
+   "VNM",
+   "HKG",
+   "SGP",
+   "MYS",
+   "PHL",
+   "NZL",
+   "IDN",
+   "PAK",
+   "BGD",
+   "LKA",
+   "KAZ"
+  ],
+  "Middle East and Africa": [
+   "ZAF",
+   "SAU",
+   "EGY",
+   "ARE",
+   "NGA",
+   "KEN",
+   "MAR",
+   "JOR",
+   "LBN",
+   "TUN",
+   "QAT",
+   "KWT",
+   "GHA",
+   "UGA",
+   "ETH"
+  ]
+ },
  "regions": {
   "USA": "North America",
   "CAN": "North America",
-  "MEX": "Latin America",
   "BRA": "Latin America",
+  "MEX": "Latin America",
   "ARG": "Latin America",
-  "CHL": "Latin America",
   "COL": "Latin America",
-  "GBR": "Europe",
+  "CHL": "Latin America",
+  "PER": "Latin America",
+  "CRI": "Latin America",
+  "GTM": "Latin America",
+  "PAN": "Latin America",
+  "DOM": "Latin America",
+  "ECU": "Latin America",
+  "URY": "Latin America",
   "DEU": "Europe",
+  "GBR": "Europe",
   "FRA": "Europe",
   "ESP": "Europe",
   "ITA": "Europe",
   "POL": "Europe",
-  "HUN": "Europe",
   "NLD": "Europe",
+  "BEL": "Europe",
+  "HUN": "Europe",
+  "CZE": "Europe",
+  "AUT": "Europe",
+  "CHE": "Europe",
+  "SWE": "Europe",
+  "DNK": "Europe",
+  "ROU": "Europe",
+  "BGR": "Europe",
+  "GRC": "Europe",
+  "PRT": "Europe",
+  "IRL": "Europe",
+  "FIN": "Europe",
+  "NOR": "Europe",
+  "ISR": "Europe",
   "TUR": "Europe",
-  "CHN": "Asia-Pacific",
+  "SRB": "Europe",
+  "HRV": "Europe",
+  "SVK": "Europe",
+  "LTU": "Europe",
+  "EST": "Europe",
+  "LVA": "Europe",
+  "SVN": "Europe",
+  "GEO": "Europe",
   "JPN": "Asia-Pacific",
+  "CHN": "Asia-Pacific",
   "KOR": "Asia-Pacific",
-  "TWN": "Asia-Pacific",
-  "VNM": "Asia-Pacific",
-  "THA": "Asia-Pacific",
-  "IND": "Asia-Pacific",
   "AUS": "Asia-Pacific",
-  "NGA": "Middle East and Africa",
-  "EGY": "Middle East and Africa",
+  "TWN": "Asia-Pacific",
+  "IND": "Asia-Pacific",
+  "THA": "Asia-Pacific",
+  "VNM": "Asia-Pacific",
+  "HKG": "Asia-Pacific",
+  "SGP": "Asia-Pacific",
+  "MYS": "Asia-Pacific",
+  "PHL": "Asia-Pacific",
+  "NZL": "Asia-Pacific",
+  "IDN": "Asia-Pacific",
+  "PAK": "Asia-Pacific",
+  "BGD": "Asia-Pacific",
+  "LKA": "Asia-Pacific",
+  "KAZ": "Asia-Pacific",
+  "ZAF": "Middle East and Africa",
   "SAU": "Middle East and Africa",
-  "ZAF": "Middle East and Africa"
+  "EGY": "Middle East and Africa",
+  "ARE": "Middle East and Africa",
+  "NGA": "Middle East and Africa",
+  "KEN": "Middle East and Africa",
+  "MAR": "Middle East and Africa",
+  "JOR": "Middle East and Africa",
+  "LBN": "Middle East and Africa",
+  "TUN": "Middle East and Africa",
+  "QAT": "Middle East and Africa",
+  "KWT": "Middle East and Africa",
+  "GHA": "Middle East and Africa",
+  "UGA": "Middle East and Africa",
+  "ETH": "Middle East and Africa"
  },
  "race": {
   "regions": {
@@ -64,10 +204,10 @@
     "UNKNOWN": 1
    },
    "Middle East and Africa": {
-    "WHITE": 45,
-    "BLACK OR AFRICAN AMERICAN": 45,
-    "OTHER": 8,
-    "UNKNOWN": 2
+    "WHITE": 90,
+    "ASIAN": 4,
+    "BLACK OR AFRICAN AMERICAN": 3,
+    "OTHER": 3
    }
   },
   "countries": {
@@ -78,8 +218,27 @@
     "OTHER": 3,
     "UNKNOWN": 1
    },
-   "NGA": {
-    "BLACK OR AFRICAN AMERICAN": 98,
+   "NZL": {
+    "WHITE": 70,
+    "NATIVE HAWAIIAN OR OTHER PACIFIC ISLANDER": 16,
+    "ASIAN": 12,
+    "OTHER": 2
+   },
+   "KAZ": {
+    "ASIAN": 70,
+    "WHITE": 28,
+    "OTHER": 2
+   },
+   "ISR": {
+    "WHITE": 95,
+    "OTHER": 5
+   },
+   "TUR": {
+    "WHITE": 96,
+    "OTHER": 4
+   },
+   "GEO": {
+    "WHITE": 98,
     "OTHER": 2
    },
    "ZAF": {
@@ -89,20 +248,36 @@
     "ASIAN": 3,
     "OTHER": 2
    },
-   "SAU": {
-    "WHITE": 85,
-    "ASIAN": 8,
-    "BLACK OR AFRICAN AMERICAN": 4,
-    "OTHER": 3
+   "NGA": {
+    "BLACK OR AFRICAN AMERICAN": 96,
+    "OTHER": 3,
+    "UNKNOWN": 1
    },
-   "EGY": {
-    "WHITE": 92,
-    "BLACK OR AFRICAN AMERICAN": 4,
-    "OTHER": 4
+   "KEN": {
+    "BLACK OR AFRICAN AMERICAN": 96,
+    "OTHER": 3,
+    "UNKNOWN": 1
    },
-   "TUR": {
-    "WHITE": 96,
-    "OTHER": 4
+   "GHA": {
+    "BLACK OR AFRICAN AMERICAN": 96,
+    "OTHER": 3,
+    "UNKNOWN": 1
+   },
+   "UGA": {
+    "BLACK OR AFRICAN AMERICAN": 96,
+    "OTHER": 3,
+    "UNKNOWN": 1
+   },
+   "ETH": {
+    "BLACK OR AFRICAN AMERICAN": 96,
+    "OTHER": 3,
+    "UNKNOWN": 1
+   },
+   "DOM": {
+    "MULTIPLE": 60,
+    "BLACK OR AFRICAN AMERICAN": 20,
+    "WHITE": 18,
+    "OTHER": 2
    }
   }
  },
@@ -136,18 +311,48 @@
     "age_cut": 65,
     "female": 0.36
    },
+   "patients": 386,
+   "default_arms": 2,
+   "extend": [
+    "Europe",
+    "Asia-Pacific",
+    "North America",
+    "Latin America",
+    "Middle East and Africa"
+   ],
    "arms": [
     {
      "key": "zeno",
      "label": "Zenocitinib 200 mg + chemotherapy",
      "short": "Zenocitinib",
-     "ratio": 2
+     "ratio": 2,
+     "rank": 2
+    },
+    {
+     "key": "combo",
+     "label": "Zenocitinib 200 mg + ortelimab + chemotherapy",
+     "short": "Zeno + ortelimab",
+     "ratio": 2,
+     "rank": 3,
+     "like": "zeno",
+     "strength": 1.3
+    },
+    {
+     "key": "low",
+     "label": "Zenocitinib 100 mg + chemotherapy",
+     "short": "Zenocitinib 100 mg",
+     "ratio": 2,
+     "rank": 4,
+     "like": "zeno",
+     "strength": 0.55,
+     "color": "#64D2FF"
     },
     {
      "key": "pbo",
      "label": "Placebo + chemotherapy",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",
@@ -410,24 +615,46 @@
     "age_cut": 65,
     "female": 0.27
    },
+   "patients": 373,
+   "default_arms": 3,
+   "extend": [
+    "Europe",
+    "North America",
+    "Latin America",
+    "Asia-Pacific",
+    "Middle East and Africa"
+   ],
    "arms": [
+    {
+     "key": "low",
+     "label": "Cardiorenix 5 mg",
+     "short": "Cardiorenix 5 mg",
+     "ratio": 1,
+     "rank": 4,
+     "like": "cardio",
+     "strength": 0.6,
+     "color": "#64D2FF"
+    },
     {
      "key": "cardio",
      "label": "Cardiorenix 10 mg",
      "short": "Cardiorenix",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 2
     },
     {
      "key": "combo",
      "label": "Cardiorenix 10 mg + veltagliflozin 10 mg",
      "short": "Cardio + velta",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 3
     },
     {
      "key": "pbo",
      "label": "Placebo",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",
@@ -707,24 +934,46 @@
     "age_cut": 75,
     "female": 0.56
    },
+   "patients": 358,
+   "default_arms": 3,
+   "extend": [
+    "Europe",
+    "North America",
+    "Asia-Pacific",
+    "Latin America",
+    "Middle East and Africa"
+   ],
    "arms": [
+    {
+     "key": "low",
+     "label": "Memantrix 5 mg/kg",
+     "short": "Memantrix 5 mg/kg",
+     "ratio": 1,
+     "rank": 4,
+     "like": "mema",
+     "strength": 0.55,
+     "color": "#64D2FF"
+    },
     {
      "key": "mema",
      "label": "Memantrix 10 mg/kg",
      "short": "Memantrix",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 2
     },
     {
      "key": "combo",
      "label": "Memantrix 10 mg/kg + taurenib 50 mg",
      "short": "Memantrix + taurenib",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 3
     },
     {
      "key": "pbo",
      "label": "Placebo",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",
@@ -991,12 +1240,22 @@
     "age_cut": 65,
     "female": 0.78
    },
+   "patients": 391,
+   "default_arms": 4,
+   "extend": [
+    "Europe",
+    "Latin America",
+    "North America",
+    "Asia-Pacific",
+    "Middle East and Africa"
+   ],
    "arms": [
     {
      "key": "i7",
      "label": "Immunaxib 7.5 mg",
      "short": "Immunaxib 7.5 mg",
      "ratio": 1,
+     "rank": 4,
      "color": "#64D2FF"
     },
     {
@@ -1004,6 +1263,7 @@
      "label": "Immunaxib 15 mg",
      "short": "Immunaxib 15 mg",
      "ratio": 1,
+     "rank": 2,
      "color": "#0A84FF"
     },
     {
@@ -1011,13 +1271,15 @@
      "label": "Immunaxib 30 mg",
      "short": "Immunaxib 30 mg",
      "ratio": 1,
+     "rank": 3,
      "color": "#5E5CE6"
     },
     {
      "key": "pbo",
      "label": "Placebo",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",
@@ -1293,7 +1555,6 @@
    "phase": "Phase 2b",
    "design": "Randomised 2:2:1, double-blind, placebo-controlled",
    "allocation": "2:2:1",
-   "patients": 240,
    "title": "CURE-B",
    "study_id": "LUM-ID-305",
    "id_prefix": "ID305",
@@ -1310,24 +1571,46 @@
     "age_cut": 50,
     "female": 0.36
    },
+   "patients": 238,
+   "default_arms": 3,
+   "extend": [
+    "Asia-Pacific",
+    "Middle East and Africa",
+    "Europe",
+    "North America",
+    "Latin America"
+   ],
    "arms": [
     {
      "key": "vira",
      "label": "Virabexin + nucleos(t)ide analogue",
      "short": "Virabexin",
-     "ratio": 2
+     "ratio": 2,
+     "rank": 2
+    },
+    {
+     "key": "short",
+     "label": "Virabexin 24 weeks + nucleos(t)ide analogue",
+     "short": "Virabexin 24 wk",
+     "ratio": 2,
+     "rank": 4,
+     "like": "vira",
+     "strength": 0.65,
+     "color": "#64D2FF"
     },
     {
      "key": "combo",
      "label": "Virabexin + pegatrion + nucleos(t)ide analogue",
      "short": "Virabexin + pegatrion",
-     "ratio": 2
+     "ratio": 2,
+     "rank": 3
     },
     {
      "key": "pbo",
      "label": "Placebo + nucleos(t)ide analogue",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",
@@ -1605,26 +1888,48 @@
     "age_cut": 65,
     "female": 0.52
    },
+   "patients": 379,
+   "default_arms": 3,
+   "extend": [
+    "North America",
+    "Europe",
+    "Latin America",
+    "Asia-Pacific",
+    "Middle East and Africa"
+   ],
    "arms": [
     {
      "key": "g5",
      "label": "Glucadrin 5 mg",
      "short": "Glucadrin 5 mg",
      "ratio": 1,
+     "rank": 3,
      "color": "#64D2FF"
+    },
+    {
+     "key": "g10",
+     "label": "Glucadrin 10 mg",
+     "short": "Glucadrin 10 mg",
+     "ratio": 1,
+     "rank": 4,
+     "like": "g15",
+     "strength": 0.8,
+     "color": "#0A84FF"
     },
     {
      "key": "g15",
      "label": "Glucadrin 15 mg",
      "short": "Glucadrin 15 mg",
      "ratio": 1,
-     "color": "#0A84FF"
+     "rank": 2,
+     "color": "#5E5CE6"
     },
     {
      "key": "pbo",
      "label": "Placebo",
      "short": "Placebo",
-     "ratio": 1
+     "ratio": 1,
+     "rank": 1
     }
    ],
    "reference": "pbo",

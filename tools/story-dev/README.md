@@ -6,29 +6,34 @@ The study story front end lives in `inst/story/`:
 |---|---|
 | `lumen-story.js` | The whole front end: data model, statistics, charts, story sections (no dependencies) |
 | `lumen-story.css` | Styles, scoped to `.lumen-story` (light and dark themes, responsive, print) |
-| `lumen-story-shiny.js` | Shiny bridge (data requests from the "Study data" panel) |
+| `lumen-story-shiny.js` | Shiny bridge (uploads and folders from the Study setup panel) |
+| `profiles.json` | The disease areas (designs, labels, rates, showcase effects) |
 
 R assembles them with the data payload in `story_html()` (see `R/story.R`).
 This folder lets you work on the front end without R.
 
 ```sh
-node tools/story-dev/build.mjs story.html                 # page with the mock payload (400 patients)
-node tools/story-dev/build.mjs story.html --n=4000        # bigger mock study
-node tools/story-dev/build.mjs story.html payload.json    # page with a real payload
-node tools/story-dev/build.mjs story.html --mode=shiny    # Shiny mode (mock window.Shiny to test)
-node tools/story-dev/build.mjs story.html --profile=cardiology --theme=light   # profile (default oncology; none), theme
-node tools/story-dev/check-stats.mjs                      # statistics vs scipy (needs python3 + scipy)
-python3 tools/story-dev/smoke.py story.html               # headless smoke test (needs playwright)
+node tools/story-dev/build.mjs story.html                      # mock "file" data + default setup (oncology)
+node tools/story-dev/build.mjs story.html --area=cardiology --source=simulated --patients=1500 --arms=4
+node tools/story-dev/build.mjs story.html payload.json         # a real payload (story_json())
+node tools/story-dev/build.mjs story.html --mode=shiny         # Shiny mode (mock window.Shiny to test)
+node tools/story-dev/test-engine.mjs                           # study engine tests (designs, countries, effects)
+node tools/story-dev/check-stats.mjs                           # statistics vs scipy (needs python3 + scipy)
+python3 tools/story-dev/smoke.py story.html                    # headless smoke test (needs playwright)
 ```
+
+Setup flags: `--area`, `--source` (simulated / file), `--patients`, `--arms`,
+`--allocation`, `--countries`, `--effect`, `--seed`, `--drug`, `--study_name`,
+`--theme`.
 
 A real payload comes from R:
 `writeLines(story_json(story_data(load_lumen_data())), "payload.json")`.
 
-`profile.mjs` is a JavaScript port of `R/story_profiles.R`: it applies
-`inst/story/profiles.json` to the mock payload (same steps and rules; keep the
-two in sync). The mock data have no treatment effect, like
-*random.cdisc.data*, so every difference in a preview comes from the profile.
-`previews/` has a ready-made page per profile.
+The study engine (simulated patients, disease-area designs, showcase effects)
+lives in the front end itself (`lumen-story.js`, section 3b), so every output
+offers the same Study setup; `test-engine.mjs` tests it. The disease areas are
+data: `inst/story/profiles.json` (described in its `note` field).
+`previews/` has a ready-made page per disease area.
 
 `mock-data.mjs` writes the same layout as `story_data()`, shaped like the
 *random.cdisc.data* study (arms, parameter codes, visits, decoded adverse event

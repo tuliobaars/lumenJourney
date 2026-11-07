@@ -53,9 +53,13 @@ like placebo/control, else the last arm).}
 Headline endpoints (default \code{"OS"} and \code{"BESRSPI"}).}
 \item{\code{lumen.story_params}}{\code{PARAMCD} values shown in the over-time
 charts (default: the first 12 of each dataset).}
-\item{\code{lumen.story_profile}}{Fictitious study profile for synthetic data
-(default \code{"auto"}; see \code{\link[=story_profiles]{story_profiles()}}).}
+\item{\code{lumen.story_setup}}{Study setup: disease area, patients, treatment
+groups, countries, effects, names (\code{\link[=story_setup]{story_setup()}}; default
+\code{story_setup()}).}
 \item{\code{lumen.story_theme}}{\code{"dark"} (default), \code{"light"} or \code{"auto"}.}
+\item{\code{lumen.story_password}}{Password readers enter to open the story
+(default \code{"health"}; \code{""} for none). See \code{\link[=story_data]{story_data()}} and
+\code{\link[=run_story]{run_story()}}.}
 \item{\code{lumen.teal_url}}{Link to the full teal app, shown in the story's
 footer.}
 }

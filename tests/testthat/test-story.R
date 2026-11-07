@@ -10,7 +10,7 @@ story_options_unset <- list(
   lumen.story_title = NULL, lumen.story_subtitle = NULL, lumen.story_notes = NULL,
   lumen.story_reference_arm = NULL, lumen.story_primary_endpoint = NULL,
   lumen.story_primary_response = NULL, lumen.story_params = NULL, lumen.teal_url = NULL,
-  lumen.story_profile = NULL, lumen.story_theme = NULL
+  lumen.story_setup = NULL, lumen.story_theme = NULL, lumen.story_password = NULL
 )
 story_lumen <- function(sc) {
   out <- scenario(sc)$processed
@@ -19,8 +19,8 @@ story_lumen <- function(sc) {
 story_payload <- local({
   cache <- new.env()
   function(sc) {
-    # no profile: the payload must reproduce the ADaM data exactly
-    if (is.null(cache[[sc]])) cache[[sc]] <- withr::with_options(story_options_unset, story_data(story_lumen(sc), profile = "none"))
+    # the payload holds the data as they are (the story applies the setup in the browser)
+    if (is.null(cache[[sc]])) cache[[sc]] <- withr::with_options(story_options_unset, story_data(story_lumen(sc)))
     cache[[sc]]
   }
 })
@@ -134,7 +134,7 @@ test_that("story_json keeps length-1 vectors as arrays and writes missing values
   expect_type(back$arms, "list")
   expect_length(back$arms, 1)
   expect_type(back$meta$filters, "list")
-  expect_true(is.null(back$meta$title))
+  expect_null(back$meta[["title"]]) # [[ ]]: `$` matches names partially
   expect_identical(length(back$subjects$id), d$meta$n)
 })
 
@@ -151,7 +151,8 @@ test_that("story_html: every output embeds the same fragment, with no markup in 
   expect_match(frag, "data-mode=\"quarto\" data-theme=\"dark\"", fixed = TRUE)
   expect_match(page, "<body class=\"ls-host ls-host-dark\">", fixed = TRUE)
   d$meta$theme <- "auto"
-  expect_false(grepl("data-theme=", as.character(story_html(d, standalone = FALSE)), fixed = TRUE))
+  # no theme on the story element (the CSS itself does mention data-theme)
+  expect_match(as.character(story_html(d, standalone = FALSE)), "id=\"lumen-story\" data-mode=\"html\">", fixed = TRUE)
   json <- regmatches(frag, regexpr("(?s)id=\"lumen-story-data\">.*?</script>", frag, perl = TRUE))
   json <- sub("^id=\"lumen-story-data\">", "", sub("</script>$", "", json))
   expect_false(grepl("<", json, fixed = TRUE))
@@ -160,7 +161,7 @@ test_that("story_html: every output embeds the same fragment, with no markup in 
 })
 
 test_that("story assets are ASCII and free of markup that hosts could re-parse", {
-  for (f in c("lumen-story.js", "lumen-story.css", "lumen-story-shiny.js")) {
+  for (f in c("lumen-story.js", "lumen-story.css", "lumen-story-shiny.js", "profiles.json")) {
     txt <- story_asset(f)
     expect_false(any(utf8ToInt(txt) > 127), info = f)
     expect_false(grepl("</?(script|style|body|html|head)\\b|<!DOCTYPE|<!--", txt, ignore.case = TRUE), info = f)
@@ -184,36 +185,47 @@ test_that("story_data options: reference arm, notes, parameters", {
   arms <- story_levels(lumen$datasets$ADSL$ARM)
   expect_identical(story_reference_arm(c("A: Drug X", "B: Placebo")), "B: Placebo")
   expect_identical(story_reference_arm(c("Low dose", "High dose")), "High dose")
-  expect_identical(story_data(lumen, reference_arm = arms[[1]], profile = "none")$meta$reference_arm, arms[[1]])
-  expect_error(story_data(lumen, reference_arm = "nope", profile = "none"), "not an ARM value")
+  expect_identical(story_data(lumen, reference_arm = arms[[1]])$meta$reference_arm, arms[[1]])
+  expect_error(story_data(lumen, reference_arm = "nope"), "not an ARM value")
   expect_error(story_data(lumen, notes = list("no name")), "named list")
-  expect_error(story_data(lumen, profile = "dermatology"), "Unknown story profile")
-  d <- story_data(lumen, notes = list(safety = c("One.", "Two.")), params = "ALT", max_params = 1L, profile = "none")
+  d <- story_data(lumen, notes = list(safety = c("One.", "Two.")), params = "ALT", max_params = 1L)
   expect_identical(d$meta$notes$safety, "One.\n\nTwo.")
   expect_identical(vapply(Filter(function(p) p$domain == "Lab", d$meas), `[[`, "", "code"), "ALT")
   expect_true(all(table(vapply(d$meas, `[[`, "", "domain")) <= 1L))
 })
 
-test_that("Shiny: the app object builds, the page carries the bridge, requests are validated", {
+test_that("Shiny: the app object builds, the page carries the bridge and the upload input", {
   local_lumen_options()
   app <- suppressMessages(run_story())
   expect_s3_class(app, "shiny.appobj")
   d <- story_payload(lumen_scenarios()[[1]])
-  d$meta$shiny <- list(allow = I("synthetic"), max_n = 100L)
-  html <- htmltools::renderTags(story_shiny_ui(d))
-  expect_match(html$html, "data-mode=\"shiny\"", fixed = TRUE)
-  expect_match(html$html, "lumen-story-data", fixed = TRUE)
-  expect_match(html$html, "addCustomMessageHandler", fixed = TRUE)
-  launch <- lumen_source_config("bundled")
-  allow <- c("bundled", "synthetic")
-  expect_identical(story_request_config(list(source = "synthetic", N = 50, seed = 3), launch, allow)$synthetic$N, 50L)
-  expect_identical(story_request_config(list(source = "bundled"), launch, allow)$source, "bundled")
-  expect_error(story_request_config(list(source = "parquet"), launch, allow), "not available")
-  expect_error(story_request_config(list(source = "synthetic", N = 5, seed = 1), launch, allow), "between 20")
-  expect_error(story_request_config(list(source = "synthetic", N = 50, seed = "x"), launch, allow), "whole number")
-  expect_identical(story_request_profile("metabolic"), "metabolic")
-  expect_null(story_request_profile(""))
-  expect_error(story_request_profile("../etc"), "Unknown study profile")
+  d$meta$shiny <- list(max_n = 100L, upload = TRUE, folder = FALSE)
+  html <- htmltools::renderTags(story_shiny_ui(d))$html
+  expect_match(html, "data-mode=\"shiny\"", fixed = TRUE)
+  expect_match(html, "lumen-story-data", fixed = TRUE)
+  expect_match(html, "addCustomMessageHandler", fixed = TRUE)
+  expect_match(html, "id=\"lumen_story_files\"", fixed = TRUE)
+})
+
+test_that("Shiny: folders only on localhost or inside data_root; uploads keep their names", {
+  expect_true(story_is_local("127.0.0.1:3838"))
+  expect_true(story_is_local("localhost"))
+  expect_false(story_is_local("connect.example.com"))
+  expect_false(story_is_local(NULL))
+  root <- withr::local_tempdir()
+  inside <- file.path(root, "study1")
+  dir.create(inside)
+  root <- normalizePath(root, winslash = "/")
+  expect_error(story_request_folder(inside, NULL, allowed = FALSE), "only possible")
+  expect_identical(story_request_folder(inside, NULL, allowed = TRUE), normalizePath(inside, winslash = "/"))
+  expect_identical(story_request_folder(inside, root, allowed = TRUE), normalizePath(inside, winslash = "/"))
+  expect_error(story_request_folder(tempdir(), root, allowed = TRUE), "must be inside")
+  expect_error(story_request_folder(file.path(root, "nope"), root, allowed = TRUE), "not found")
+  up <- withr::local_tempfile(fileext = ".csv")
+  writeLines("USUBJID,ARM", up)
+  dir <- story_upload_dir(data.frame(name = c("adsl.csv", "notes.txt"), datapath = c(up, up), stringsAsFactors = FALSE))
+  expect_identical(list.files(dir), "adsl.csv")
+  expect_error(story_upload_dir(data.frame(name = "x.txt", datapath = up)), "Please upload")
 })
 
 test_that("story_quarto copies the template and refuses to overwrite", {
@@ -231,176 +243,144 @@ test_that("story_quarto copies the template and refuses to overwrite", {
   expect_match(block, "```{=html}", fixed = TRUE)
 })
 
-# ---- Fictitious study profiles ---------------------------------------------------
+# ---- Study setup, disease areas, your own data ----------------------------------
+# The study engine (simulated patients, disease-area designs, showcase effects)
+# runs in the browser; it is tested in tools/story-dev/test-engine.mjs.
 
-test_that("story_profiles: six areas with valid specifications", {
+test_that("story_profiles lists the disease areas; profiles.json is complete", {
   p <- story_profiles()
   expect_identical(nrow(p), 6L)
-  expect_identical(names(p), c("profile", "area", "study", "disease", "phase", "drug"))
+  expect_identical(names(p), c("area", "label", "study", "disease", "phase", "drug", "patients", "arms", "allocation"))
+  expect_true(all(p$arms %in% 2:4))
   specs <- story_profile_specs()
+  expect_identical(specs$schema, 3L)
+  pool <- unlist(specs$pool)
+  expect_false(anyDuplicated(pool) > 0)
+  expect_true(all(pool %in% names(specs$regions)))
   dict <- ae_dictionary()
   ae_names <- unname(dict[lengths(strsplit(names(dict), ".", fixed = TRUE)) == 5])
   for (k in names(specs$profiles)) {
     s <- specs$profiles[[k]]
-    w <- story_num_map(s$countries)
-    expect_equal(sum(w), 100, info = k)
-    expect_true(all(w >= 8), info = k)
-    expect_true(all(names(w) %in% names(specs$regions)), info = k)
     keys <- vapply(s$arms, `[[`, "", "key")
-    expect_true(length(keys) >= 2 && length(keys) <= 6 && !anyDuplicated(keys), info = k)
-    expect_match(s$arms[[match(s$reference, keys)]]$label, "Placebo", info = k)
-    expect_true(s$focus %in% setdiff(keys, s$reference), info = k)
-    arm_keys <- c(
-      unlist(lapply(c(s$tte, s$rsp, s$meas, s$qs), function(x) names(x$effect))),
-      unlist(lapply(s$ae$effects, function(x) names(x$drop))),
-      unlist(lapply(s$disposition$arm_factor, names))
-    )
-    expect_true(all(arm_keys %in% keys), info = k)
-    expect_equal(sum(story_num_map(s$disposition$status)), 1, info = k)
-    rates <- unlist(lapply(s$tte, `[[`, "rate"))
-    expect_true(all(rates > 0 & rates < 1), info = k)
-    expect_true(s$population$female > 0 && s$population$female < 1, info = k)
+    expect_length(keys, 4)
+    expect_setequal(vapply(s$arms, function(a) as.integer(a$rank), 1L), 1:4)
+    expect_true(all(names(s$countries) %in% pool), info = k)
     expect_true(all(names(s$ae$terms) %in% ae_names), info = k)
     for (e in s$ae$effects) expect_true(e$term %in% ae_names, info = k)
-    relabelled <- vapply(ae_names, function(t) if (!is.null(s$ae$terms[[t]])) s$ae$terms[[t]][[1]] else t, "")
-    expect_false(anyDuplicated(relabelled) > 0, info = k)
-    for (code in names(s$tte)) {
-      expect_true(all(c("name", "short", "event", "alive", "died") %in% names(s$tte[[code]])), info = paste(k, code))
-    }
   }
-  expect_null(story_resolve_profile("auto", "parquet"))
-  expect_identical(story_resolve_profile("auto", "synthetic")$key, "oncology")
-  expect_null(story_resolve_profile("none", "bundled"))
 })
 
-for (sc in lumen_scenarios()) {
-  test_that(sprintf("[%s] story profile: relabelled study, diverse countries, stable results", sc), {
-    lumen <- story_lumen(sc)
-    withr::local_options(story_options_unset)
-    set.seed(99)
-    expected_next <- stats::runif(1)
-    set.seed(99)
-    d <- story_data(lumen, profile = "cardiology")
-    expect_identical(stats::runif(1), expected_next) # caller's random numbers untouched
-    again <- story_data(lumen, profile = "cardiology")
-    d$meta$generated <- again$meta$generated <- NULL
-    expect_identical(as.character(story_json(d)), as.character(story_json(again))) # deterministic
+test_that("story_setup validates the options and is recorded in the payload", {
+  s <- story_setup("cardiology", patients = 612, arms = 4, countries = 23, effect = "stronger", drug = "Lumenib")
+  expect_s3_class(s, "lumen_story_setup")
+  expect_identical(s$patients, 612L)
+  expect_identical(s$countries, 23L)
+  expect_null(s$source)
+  expect_identical(story_setup(simulate = TRUE)$source, "simulated")
+  expect_output(print(s), "cardiology")
+  expect_error(story_setup("dermatology"), "Unknown disease area")
+  expect_error(story_setup(patients = 5), "between 20")
+  expect_error(story_setup(patients = 1501), "between 20")
+  expect_equal(story_setup(patients = 1500, simulate = TRUE)$patients, 1500L)
+  expect_error(story_setup(arms = 6), "between 2 and 4")
+  expect_error(story_setup(effect = "huge"), "should be one of")
+  d <- withr::with_options(story_options_unset, story_data(story_lumen(lumen_scenarios()[[1]]), setup = s))
+  expect_identical(d$meta$setup$area, "cardiology")
+  back <- jsonlite::fromJSON(as.character(story_json(d)))
+  expect_identical(back$meta$setup$patients, 612L)
+  expect_identical(back$meta$setup$drug, "Lumenib")
+  # a plain list works too (e.g. from options or Quarto parameters)
+  d2 <- withr::with_options(story_options_unset, story_data(story_lumen(lumen_scenarios()[[1]]), setup = list(area = "neurology")))
+  expect_identical(d2$meta$setup$area, "neurology")
+})
 
-    spec <- story_resolve_profile("cardiology")
-    n <- d$meta$n
-    expect_identical(d$meta$profile$key, "cardiology")
-    expect_identical(d$meta$study_id, "LUM-CV-302")
-    expect_identical(d$meta$title, "CARDIA-HF")
-    expect_identical(as.character(d$arms), vapply(spec$arms, `[[`, "", "label"))
-    expect_identical(d$meta$reference_arm, "Placebo")
-    expect_identical(d$meta$focus_arm, "Cardiorenix 10 mg")
-    expect_identical(as.integer(d$subjects$arm), as.integer(d$subjects$actarm))
-    expect_identical(d$tte[[1]]$code, "PFS")
-    expect_identical(d$tte[[1]]$text$short, "CV death or HF hospitalisation")
-
-    country <- d$subjects$vars$COUNTRY
-    counts <- tabulate(as.integer(country$values) + 1L, length(country$levels))
-    expect_identical(sum(counts), n)
-    expect_true(all(counts >= floor(0.08 * n)))
-    expect_true(all(grepl("^CV302-[A-Z]{3}-[0-9]{4}$", d$subjects$id)))
-    expect_false(anyDuplicated(d$subjects$id) > 0)
-    id_country <- sub("^CV302-([A-Z]{3})-.*$", "\\1", d$subjects$id)
-    expect_identical(id_country, as.character(country$levels)[as.integer(country$values) + 1L])
-    region <- d$subjects$vars$REGION1
-    expect_identical(as.character(region$levels)[as.integer(region$values) + 1L], unname(unlist(spec$regions)[id_country]))
-
-    expect_identical(d$subjects$vars$STRATA1$display_label, "NYHA class at baseline")
-    expect_null(d$subjects$vars$DTHFL)
-    ae <- d$ae
-    expect_false(any(c("Hypersensitivity", "Pneumonia", "Headache") %in% ae$terms)) # relabelled for cardiology
-    expect_true(any(c("Hyperkalaemia", "Acute kidney injury", "Dizziness") %in% ae$terms))
-    expect_true(codes_ok(ae$term, length(ae$terms)) && codes_ok(ae$soc, length(ae$socs)))
-    for (f in c("soc", "grade", "ser", "rel")) if (!is.null(ae[[f]])) expect_length(ae[[f]], length(ae$subj))
-    expect_true(all(vapply(d$qs, `[[`, "", "code") %in% names(spec$qs)))
-    for (p in d$tte) expect_true(all(p$event %in% c(0L, 1L, NA)), info = p$code)
-  })
-}
-
-test_that("story profile: showcase effects point the intended way", {
-  skip_if_not_installed("survival")
-  lumen <- story_lumen(lumen_scenarios()[[1]])
+test_that("simulated setup: no patients in the file, the story simulates them", {
   withr::local_options(story_options_unset)
-  code <- function(d, label) match(label, as.character(d$arms)) - 1L
-  hr <- function(d, endpoint, arm) {
-    p <- Filter(function(x) x$code == endpoint, d$tte)[[1]]
-    a <- as.integer(d$subjects$arm)
-    keep <- a %in% c(code(d, arm), code(d, d$meta$reference_arm)) & !is.na(p$time)
-    x <- as.integer(a[keep] == code(d, arm))
-    exp(stats::coef(survival::coxph(survival::Surv(as.numeric(p$time[keep]), as.integer(p$event[keep])) ~ x)))
-  }
-  share <- function(d, term, arm) { # patients of the arm with the AE
-    t <- match(term, d$ae$terms) - 1L
-    with_ae <- unique(as.integer(d$ae$subj)[as.integer(d$ae$term) == t]) + 1L
-    mean(seq_along(d$subjects$id)[as.integer(d$subjects$arm) == code(d, arm)] %in% with_ae)
-  }
-  onc <- story_data(lumen, profile = "oncology")
-  neu <- story_data(lumen, profile = "neurology")
-  expect_lt(hr(onc, "OS", "Zenocitinib 200 mg + chemotherapy"), 0.85) # benefit
-  expect_gt(hr(neu, "PFS", "Memantrix 10 mg/kg + taurenib 50 mg"), 1.2) # harm (negative example)
-  expect_gt(share(onc, "Diarrhoea", "Zenocitinib 200 mg + chemotherapy"), share(onc, "Diarrhoea", "Placebo + chemotherapy"))
+  d <- story_data(setup = story_setup("metabolic", patients = 1234, simulate = TRUE), title = "My demo")
+  expect_identical(d$meta$source, "simulated")
+  expect_length(d$subjects$id, 0)
+  expect_identical(d$meta$setup$source, "simulated")
+  expect_true(d$meta$keep_title)
+  f <- withr::local_tempfile(fileext = ".html")
+  suppressMessages(export_story_html(f, data = d, open = FALSE))
+  expect_lt(file.size(f), 600 * 1024) # front end + profiles only
 })
 
-for (sc in lumen_scenarios()) {
-  test_that(sprintf("[%s] story profile: design (size, allocation, population, event rates, disposition)", sc), {
-    lumen <- story_lumen(sc)
-    withr::local_options(story_options_unset)
-    n0 <- nrow(scenario(sc)$processed$datasets$ADSL)
+test_that("your own data: a folder of ADaM files (csv, parquet, xpt), only ADSL required", {
+  withr::local_options(story_options_unset)
+  raw <- ingest_bundled()
+  dir <- withr::local_tempdir()
+  adsl <- as.data.frame(raw$ADSL)
+  adsl$AGEGR1 <- NULL
+  utils::write.csv(adsl, file.path(dir, "adsl.csv"), row.names = FALSE)
+  utils::write.csv(as.data.frame(raw$ADTTE), file.path(dir, "adtte_adam.csv"), row.names = FALSE)
+  writeLines("not a dataset", file.path(dir, "readme.txt"))
+  if (requireNamespace("arrow", quietly = TRUE)) arrow::write_parquet(raw$ADAE, file.path(dir, "adae.parquet"))
+  if (requireNamespace("haven", quietly = TRUE)) {
+    rs <- as.data.frame(raw$ADRS)
+    rs[] <- lapply(rs, function(x) if (is.factor(x)) as.character(x) else x)
+    haven::write_xpt(rs[c("STUDYID", "USUBJID", "PARAMCD", "PARAM", "AVISIT", "AVALC")], file.path(dir, "adrs.xpt"))
+  }
+  lumen <- suppressMessages(story_read_study(dir))
+  expect_true(all(c("ADSL", "ADTTE") %in% names(lumen$datasets)))
+  expect_identical(levels(lumen$datasets$ADSL$AGEGR1), c("<65", ">=65"))
+  d <- suppressMessages(story_data(data_dir = dir))
+  expect_identical(d$meta$n, nrow(adsl))
+  expect_false(d$meta$is_synthetic)
+  expect_identical(d$meta$source, "files")
+  expect_identical(d$meta$data_dir, basename(dir))
+  expect_true(length(d$tte) > 0)
+  if (requireNamespace("haven", quietly = TRUE)) expect_true(length(d$rsp) > 0)
+  if (requireNamespace("arrow", quietly = TRUE)) expect_identical(length(d$ae$subj), sum(raw$ADAE$USUBJID %in% adsl$USUBJID))
+  # only ADSL is required
+  empty <- withr::local_tempdir()
+  expect_error(story_read_study(empty), "No ADaM files")
+  utils::write.csv(data.frame(USUBJID = "S1"), file.path(empty, "adsl.csv"), row.names = FALSE)
+  expect_error(story_read_study(empty), "USUBJID and ARM")
+})
 
-    onc <- story_data(lumen, profile = "oncology") # 2 arms, 2:1
-    n <- onc$meta$n
-    expect_identical(n, n0)
-    alloc <- tabulate(as.integer(onc$subjects$arm) + 1L, 2L)
-    expect_length(onc$arms, 2L)
-    expect_lte(abs(alloc[[1]] - 2 * n / 3), 4) # exact per stratum (up to rounding)
-    age <- as.numeric(onc$subjects$vars$AGE$values)
-    expect_true(all(age >= 30 & age <= 88, na.rm = TRUE))
-    if (n >= 100) expect_lt(abs(stats::median(age, na.rm = TRUE) - 64), 4)
-    agegr <- onc$subjects$vars$AGEGR1
-    expect_identical(as.character(agegr$levels), c("<65", ">=65"))
-    expect_identical(as.integer(agegr$values), as.integer(age >= 65))
-    expect_identical(as.character(onc$subjects$vars$SEX$levels), c("F", "M"))
-    expect_identical(sum(as.integer(onc$subjects$vars$SEX$values) == 0L), as.integer(round(0.36 * n)))
-    race <- onc$subjects$vars$RACE
-    expect_true(codes_ok(race$values, length(race$levels)))
-    # deaths are the study discontinuations for death
-    os <- Filter(function(x) x$code == "OS", onc$tte)[[1]]
-    reason <- onc$subjects$vars$DCSREAS
-    died <- as.character(reason$levels)[as.integer(reason$values) + 1L] %in% "DEATH"
-    expect_identical(died, as.integer(os$event) %in% 1L)
+test_that("story_html embeds the disease areas for the browser", {
+  d <- story_payload(lumen_scenarios()[[1]])
+  frag <- as.character(story_html(d, standalone = FALSE))
+  prof <- regmatches(frag, regexpr("(?s)id=\"lumen-story-profiles\">.*?</script>", frag, perl = TRUE))
+  prof <- sub("^id=\"lumen-story-profiles\">", "", sub("</script>$", "", prof))
+  expect_false(grepl("<", prof, fixed = TRUE))
+  expect_setequal(names(jsonlite::fromJSON(prof)$profiles), story_profiles()$area)
+})
 
-    # placebo-level response rate calibrated (about 32% objective response on placebo + chemotherapy)
-    if (n >= 100) {
-      rsp <- Filter(function(x) x$code == "BESRSPI", onc$rsp)[[1]]
-      pbo <- as.integer(onc$subjects$arm) == match("Placebo + chemotherapy", as.character(onc$arms)) - 1L
-      responded <- as.character(rsp$cats)[as.integer(rsp$values) + 1L] %in% c("CR", "PR")
-      expect_lt(abs(mean(responded[pbo & !is.na(rsp$values)]) - 0.32), 0.1)
-    }
+# ---- Password lock ------------------------------------------------------------------
 
-    # event rates calibrated (heart failure: CV death or HF hospitalisation about 40%, all-cause death below 30%)
-    cv <- story_data(lumen, profile = "cardiology")
-    rate <- function(d, endpoint) mean(as.integer(Filter(function(x) x$code == endpoint, d$tte)[[1]]$event) %in% 1L)
-    expect_lt(rate(cv, "OS"), 0.3)
+test_that("password lock: a salted hash in the page, computed like the browser does", {
+  expect_null(story_lock(NULL))
+  expect_null(story_lock(""))
+  expect_null(story_lock(FALSE))
+  expect_error(story_lock(c("a", "b")), "single string")
+  expect_error(story_lock(NA_character_), "single string")
+  # sha256("abc:health"); lumen-story.js computes the same (tools/story-dev)
+  expect_identical(story_lock("health", salt = "abc")$hash, "1a5550bfbb85926cd1a12383b849f343ecf74e3029384e7aa1fcbfd04662e21c")
+  expect_identical(story_lock(1234, salt = "s")$hash, story_lock("1234", salt = "s")$hash)
+  expect_false(identical(story_lock("health")$salt, story_lock("health")$salt))
+  expect_true(story_password_ok("health", "health"))
+  expect_false(story_password_ok("Health", "health"))
+  expect_false(story_password_ok(NULL, "health"))
+  expect_false(story_password_ok(list("health"), "health"))
+  expect_false(story_password_ok("", "health"))
+})
 
-    # smaller phase 2b study: 240 patients, 2:2:1, subset kept consistent
-    hbv <- story_data(lumen, profile = "infectious_disease")
-    expect_identical(hbv$meta$n, min(240L, n0))
-    m <- hbv$meta$n
-    expect_length(hbv$subjects$id, m)
-    for (p in hbv$tte) expect_length(p$time, m)
-    for (p in hbv$rsp) expect_length(p$values, m)
-    expect_true(all(as.integer(hbv$ae$subj) < m))
-    for (p in c(hbv$meas, hbv$qs)) expect_true(all(as.integer(p$subj) < m))
-    expect_length(hbv$arms, 3L)
+test_that("password lock: on by default (\"health\"), off with NULL or \"\", never in clear text", {
+  withr::local_options(story_options_unset)
+  d <- story_data(setup = story_setup(simulate = TRUE))
+  expect_named(d$meta$lock, c("salt", "hash"))
+  expect_identical(d$meta$lock$hash, story_lock("health", salt = d$meta$lock$salt)$hash)
+  expect_null(story_data(setup = story_setup(simulate = TRUE), password = NULL)$meta[["lock"]])
+  off <- withr::with_options(list(lumen.story_password = ""), story_data(setup = story_setup(simulate = TRUE)))
+  expect_null(off$meta[["lock"]])
+  secret <- story_data(setup = story_setup(simulate = TRUE), password = "zebra-42")
+  expect_false(grepl("zebra-42", as.character(story_html(secret)), fixed = TRUE))
+  file_data <- story_data(story_lumen(lumen_scenarios()[[1]]), password = "zebra-42")
+  expect_identical(file_data$meta$lock$hash, story_lock("zebra-42", salt = file_data$meta$lock$salt)$hash)
+  # Shiny: the password is validated up front
+  expect_error(suppressMessages(run_story(password = c("a", "b"))), "single string")
+  expect_s3_class(suppressMessages(run_story(password = NULL)), "shiny.appobj")
+})
 
-    # four-arm dose-ranging study with its own colours
-    ra <- story_data(lumen, profile = "immunology")
-    expect_length(ra$arms, 4L)
-    expect_length(ra$arm_colors, 4L)
-    expect_identical(ra$meta$focus_arm, "Immunaxib 15 mg")
-  })
-}

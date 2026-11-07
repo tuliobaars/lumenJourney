@@ -2,9 +2,11 @@
 # Lumen study story - Quarto template (created by lumen::story_quarto()).
 #
 # Render:   quarto render lumen-story.qmd
-#           quarto render lumen-story.qmd -P source:synthetic -P N:600 -P seed:11
-#           quarto render lumen-story.qmd -P profile:cardiology
+#           quarto render lumen-story.qmd -P area:cardiology -P patients:612 -P arms:4
+#           quarto render lumen-story.qmd -P data_dir:path/to/adam
+#           quarto render lumen-story.qmd -P password:another-password
 # Output:   lumen-story.html, one self-contained file (no server, works offline).
+#           Readers can still change the study in it (button "Study setup").
 pagetitle: "Study story"
 format:
   html:
@@ -16,15 +18,27 @@ format:
     anchor-sections: false
     smooth-scroll: false
 params:
-  source: "bundled"     # "bundled", "synthetic" or "parquet"
-  N: 400                # synthetic source: number of patients
-  seed: 2025            # synthetic source: seed (same seed, same study)
-  parquet_dir: ""       # parquet source: folder with adsl.parquet, adae.parquet, ...
-  profile: "auto"       # fictitious study: oncology, cardiology, neurology, immunology,
-                        # infectious_disease, metabolic, "none"; "auto" = oncology for synthetic data
-  theme: "dark"         # "dark", "light" or "auto"
-  title: ""             # headline; empty = the profile's study name or the study ID
+  # --- study setup (the same options as the "Study setup" panel) -------------
+  area: "auto"          # oncology, cardiology, neurology, immunology, infectious_disease,
+                        # metabolic, "none"; "auto" = oncology for synthetic data
+  patients: 0           # 20 to 1500; 0 = the area's default (e.g. 386)
+  arms: 0               # treatment groups incl. placebo: 2, 3 or 4; 0 = the study design
+  allocation: "design"  # "design", "equal" or "2:1"
+  countries: "auto"     # "auto" (at least one per 10 patients) or a number
+  effect: "designed"    # "designed", "stronger", "weaker" or "none"
+  seed: 20250101        # same seed, same study
+  drug: ""              # your own drug name (empty = the area's)
+  study_name: ""        # your own study name (empty = the area's)
+  simulate: false       # true = simulated patients (instant, small file); false = the data below
+  # --- data (used when simulate is false) ------------------------------------
+  data_dir: ""          # folder with your ADaM files: .parquet, .sas7bdat, .xpt or .csv
+  source: "bundled"     # or "synthetic" / "parquet" (the teal app's data pipeline)
+  parquet_dir: ""
+  # --- page -----------------------------------------------------------------
+  title: ""             # headline; empty = the study name
   subtitle: ""
+  theme: "dark"         # "dark", "light" or "auto"
+  password: "health"    # readers enter it to open the page; "" = no password
 execute:
   echo: false
   warning: false
@@ -32,14 +46,23 @@ execute:
 ---
 
 ```{r}
-#| label: data
+#| label: setup
 library(lumen)
 
-lumen_data <- load_lumen_data(
-  source = params$source,
-  synthetic = list(N = as.integer(params$N), seed = as.integer(params$seed)),
-  parquet_dir = if (nzchar(params$parquet_dir)) params$parquet_dir else "cache",
-  cache_global = FALSE
+num_or_null <- function(x) if (is.null(x) || identical(as.numeric(x), 0)) NULL else x
+text_or_null <- function(x) if (is.null(x) || !nzchar(x)) NULL else x
+
+setup <- story_setup(
+  area = params$area,
+  patients = num_or_null(params$patients),
+  arms = num_or_null(params$arms),
+  allocation = params$allocation,
+  countries = if (identical(params$countries, "auto")) "auto" else as.integer(params$countries),
+  effect = params$effect,
+  seed = params$seed,
+  drug = text_or_null(params$drug),
+  study_name = text_or_null(params$study_name),
+  simulate = isTRUE(params$simulate) && !nzchar(params$data_dir)
 )
 ```
 
@@ -59,11 +82,14 @@ notes <- list(
 ```{r}
 #| label: story
 story_quarto_block(story_data(
-  lumen_data,
-  title = if (nzchar(params$title)) params$title,
-  subtitle = if (nzchar(params$subtitle)) params$subtitle,
-  profile = params$profile,
+  source = params$source,
+  parquet_dir = if (nzchar(params$parquet_dir)) params$parquet_dir else "cache",
+  data_dir = text_or_null(params$data_dir),
+  setup = setup,
+  title = text_or_null(params$title),
+  subtitle = text_or_null(params$subtitle),
   theme = params$theme,
+  password = text_or_null(params$password),
   notes = notes
 ))
 ```

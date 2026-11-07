@@ -28,13 +28,18 @@
 #' population (`ITTFL == "Y"`) and the planned arm (`ARM`); safety views use
 #' the safety population (`SAFFL == "Y"`) and the actual arm (`ACTARM`).
 #'
-#' With synthetic data, a profile ([story_profiles()]) turns the generic study
-#' into a fictitious one of a therapeutic area, with realistic labels, diverse
-#' countries and showcase treatment effects. The story says so clearly.
+#' The payload holds the data as they are, plus the study setup
+#' ([story_setup()]). With synthetic data the story builds a fictitious study
+#' of a disease area from it ([story_profiles()]), in the reader's browser.
 #'
 #' @param lumen Result of [load_lumen_data()]. If `NULL` (default) it is loaded
-#'   with `source`, `synthetic` and `parquet_dir`.
+#'   with `source`, `synthetic` and `parquet_dir` (or read from `data_dir`).
 #' @inheritParams load_lumen_data
+#' @param data_dir Folder with your own ADaM datasets, one file per dataset
+#'   named after it (`adsl.sas7bdat`, `adae.parquet`, `adtte.xpt`,
+#'   `adrs.csv`, ...): parquet, SAS (`.sas7bdat`, `.xpt`) or csv. Only ADSL is
+#'   required; the story shows what the other datasets allow. Used instead of
+#'   `source` when given.
 #' @param title,subtitle Headline and sub-headline of the story. `NULL` uses a
 #'   headline built from the study ID.
 #' @param notes Optional commentary shown as "Study team note" cards: a named
@@ -44,15 +49,14 @@
 #' @param reference_arm Comparator arm (an `ARM` value). `NULL` picks the arm
 #'   whose name contains "placebo" (or "control"/"standard of care"), otherwise
 #'   the last arm.
-#' @param primary_endpoint `PARAMCD` of the headline time-to-event endpoint.
-#'   `NULL` uses the profile's primary endpoint, else `"OS"` (falling back to
-#'   the first available).
-#' @param primary_response `PARAMCD` of the headline response endpoint. `NULL`
-#'   uses the profile's, else `"BESRSPI"` (falling back to the first one with
-#'   a single record per subject).
-#' @param profile Fictitious study profile for synthetic data (see
-#'   [story_profiles()]): a profile name, `"none"`, or `"auto"` (default:
-#'   `"oncology"` for the bundled and synthetic sources, none for parquet).
+#' @param primary_endpoint `PARAMCD` of the headline time-to-event endpoint
+#'   (falls back to the first available). Disease areas use their own.
+#' @param primary_response `PARAMCD` of the headline response endpoint (falls
+#'   back to the first one with a single record per subject).
+#' @param setup Study setup ([story_setup()]): disease area, patients,
+#'   treatment groups, countries, effects, names. Readers can change it in the
+#'   story. Default: `"auto"` (oncology for synthetic data, none for real
+#'   data).
 #' @param theme Colour theme the story opens with: `"dark"` (default),
 #'   `"light"` or `"auto"` (follows the reader's system setting). Readers can
 #'   switch; their choice is remembered.
@@ -68,6 +72,12 @@
 #'   when `params` is `NULL`. The payload grows with patients x parameters x
 #'   visits, so this keeps the story fast and the file small for large studies.
 #' @param teal_url Optional link to the full teal app, shown in the footer.
+#' @param password Password that readers enter to open the story (default
+#'   `"health"`, option `lumen.story_password`); `NULL` or `""` for no
+#'   password. The page only holds a salted SHA-256 hash of it. In the HTML
+#'   file and the Quarto document the lock is a courtesy (the data are in the
+#'   file); [run_story()] checks the password on the server and only then
+#'   sends the data.
 #' @return A list with `meta`, `arms`, `subjects`, `tte`, `rsp`, `ae`, `meas`
 #'   and `qs` (layout: `vignette("story")`), ready for [story_json()].
 #' @seealso [export_story_html()], [run_story()], [story_quarto()]
@@ -87,18 +97,27 @@ story_data <- function(lumen = NULL,
                        subtitle = getOption("lumen.story_subtitle"),
                        notes = getOption("lumen.story_notes", list()),
                        reference_arm = getOption("lumen.story_reference_arm"),
-                       primary_endpoint = getOption("lumen.story_primary_endpoint"),
-                       primary_response = getOption("lumen.story_primary_response"),
-                       profile = getOption("lumen.story_profile", "auto"),
+                       primary_endpoint = getOption("lumen.story_primary_endpoint", "OS"),
+                       primary_response = getOption("lumen.story_primary_response", "BESRSPI"),
+                       setup = getOption("lumen.story_setup", story_setup()),
                        theme = getOption("lumen.story_theme", "dark"),
+                       data_dir = NULL,
                        subject_vars = story_subject_vars(),
                        filter_vars = c("SEX", "AGE", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"),
                        subgroup_vars = c("SEX", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"),
                        params = getOption("lumen.story_params"),
                        max_params = 12L,
-                       teal_url = getOption("lumen.teal_url")) {
+                       teal_url = getOption("lumen.teal_url"),
+                       password = getOption("lumen.story_password", "health")) {
+  if (!inherits(setup, "lumen_story_setup")) setup <- do.call(story_setup, as.list(setup))
+  lock <- story_lock(password)
+  if (is.null(lumen) && isTRUE(setup$source == "simulated") && is.null(data_dir)) {
+    d <- story_data_simulated(setup, title, subtitle, notes, theme, teal_url)
+    d$meta$lock <- lock
+    return(d)
+  }
   if (is.null(lumen)) {
-    lumen <- load_lumen_data(source, synthetic, parquet_dir, cache_global = FALSE)
+    lumen <- if (!is.null(data_dir)) story_read_study(data_dir) else load_lumen_data(source, synthetic, parquet_dir, cache_global = FALSE)
   }
   ds <- lumen$datasets
   adsl <- as.data.frame(ds$ADSL)
@@ -143,6 +162,7 @@ story_data <- function(lumen = NULL,
     is_synthetic = src %in% c("bundled", "synthetic"),
     synthetic = if (identical(src, "synthetic")) list(N = config$synthetic$N, seed = config$synthetic$seed),
     parquet_dir = if (identical(src, "parquet")) basename(config$parquet_dir),
+    data_dir = if (identical(src, "files")) basename(config$data_dir),
     data_created = story_time(lumen$created),
     generated = story_time(Sys.time()),
     version = as.character(utils::packageVersion("lumen")),
@@ -155,7 +175,7 @@ story_data <- function(lumen = NULL,
     notes = story_notes(notes),
     teal_url = story_or(teal_url, NULL),
     theme = theme,
-    profile = NULL,
+    setup = unclass(setup),
     mode = "html"
   )
 
@@ -177,25 +197,101 @@ story_data <- function(lumen = NULL,
     qs = qs
   )
 
-  # fictitious study profile (synthetic data), then the settings that depend on it
-  prof <- story_resolve_profile(profile, src)
-  if (!is.null(prof)) d <- story_apply_profile(d, prof)
-  pm <- d$meta$profile
-  d$meta$roles <- story_roles(names(d$subjects$vars))
-  present <- sort(unique(stats::na.omit(as.integer(d$subjects$arm))))
-  planned_arms <- as.character(d$arms)[present + 1L]
-  d$meta$reference_arm <- story_reference_arm(planned_arms, story_or(reference_arm, pm$reference_arm))
-  d$meta$focus_arm <- pm$focus_arm
-  d$meta$title <- story_or(title, pm$title)
-  d$meta$subtitle <- story_or(subtitle, pm$subtitle)
+  d$meta$reference_arm <- story_reference_arm(arm_levels, reference_arm)
+  d$meta$title <- story_or(title, NULL)
+  d$meta$subtitle <- story_or(subtitle, NULL)
+  d$meta$keep_title <- !is.null(story_or(title, NULL)) # the story keeps it, whatever the disease area
   tte_codes <- vapply(d$tte, `[[`, "", "code")
-  d$meta$primary_endpoint <- story_pick(tte_codes, story_or(primary_endpoint, story_or(pm$primary_endpoint, "OS")))
+  d$meta$primary_endpoint <- story_pick(tte_codes, primary_endpoint)
   if (length(tte_codes)) d$tte <- d$tte[order(tte_codes != d$meta$primary_endpoint)]
-  d$meta$primary_response <- story_pick(
-    vapply(d$rsp, `[[`, "", "code"),
-    story_or(primary_response, story_or(pm$primary_response, "BESRSPI"))
-  )
+  d$meta$primary_response <- story_pick(vapply(d$rsp, `[[`, "", "code"), primary_response)
+  d$meta$lock <- lock
   d
+}
+
+#' Payload without patients: the story simulates them in the browser
+#' @noRd
+story_data_simulated <- function(setup, title, subtitle, notes, theme, teal_url) {
+  list(
+    meta = list(
+      schema = 1L, title = story_or(title, NULL), subtitle = story_or(subtitle, NULL), keep_title = !is.null(story_or(title, NULL)), study_id = "Study",
+      n = 0L, source = "simulated", is_synthetic = TRUE, notes = story_notes(notes),
+      teal_url = story_or(teal_url, NULL), theme = match.arg(theme, c("dark", "light", "auto")),
+      generated = story_time(Sys.time()), version = as.character(utils::packageVersion("lumen")),
+      setup = unclass(setup), mode = "html"
+    ),
+    arms = I(character(0)),
+    subjects = list(id = I(character(0)), arm = I(integer(0)), actarm = I(integer(0)), saf = I(integer(0)), itt = I(integer(0)), vars = list()),
+    tte = list(), rsp = list(), ae = NULL, meas = list(), qs = list()
+  )
+}
+
+# ---- Your own data: a folder of ADaM files ------------------------------------
+
+#' Read a folder of ADaM datasets for the story
+#'
+#' One file per dataset, named after it (`adsl.sas7bdat`, `adae.parquet`,
+#' `adtte_adam.xpt`, `adrs.csv`, ...). Parquet needs 'arrow', SAS files
+#' 'haven'. Only ADSL (with USUBJID and ARM) is required: the story shows
+#' what the other datasets allow. Lighter than the teal app's data contract on
+#' purpose, so that partial studies can be shown.
+#' @return A list like [load_lumen_data()] (`datasets`, `meta`, `source`, `created`).
+#' @noRd
+story_read_study <- function(dir) {
+  if (length(dir) != 1 || !dir.exists(dir)) stop("[lumen] Folder not found: ", toString(dir), call. = FALSE)
+  files <- list.files(dir, pattern = "\\.(parquet|sas7bdat|xpt|csv)$", ignore.case = TRUE, full.names = TRUE)
+  ext <- tolower(tools::file_ext(files))
+  name <- toupper(sub("(_adam)?\\.(parquet|sas7bdat|xpt|csv)$", "", basename(files), ignore.case = TRUE))
+  keep <- grepl("^AD[A-Z0-9_]+$", name)
+  files <- files[keep]
+  ext <- ext[keep]
+  name <- name[keep]
+  if (!length(files)) {
+    stop("[lumen] No ADaM files (adsl.sas7bdat, adsl.parquet, adsl.xpt, adsl.csv, ...) in: ", dir, call. = FALSE)
+  }
+  # one file per dataset: parquet > sas7bdat > xpt > csv
+  rank <- match(ext, c("parquet", "sas7bdat", "xpt", "csv"))
+  pick <- !duplicated(name[order(rank)])
+  files <- files[order(rank)][pick]
+  ext <- ext[order(rank)][pick]
+  name <- name[order(rank)][pick]
+  read <- function(f, e) {
+    x <- switch(e,
+      parquet = {
+        require_arrow()
+        arrow::read_parquet(f)
+      },
+      sas7bdat = ,
+      xpt = {
+        if (!requireNamespace("haven", quietly = TRUE)) {
+          stop("[lumen] Reading SAS files needs the 'haven' package: install.packages(\"haven\")", call. = FALSE)
+        }
+        y <- if (e == "xpt") haven::read_xpt(f) else haven::read_sas(f)
+        haven::zap_formats(haven::zap_widths(haven::zap_labels(y)))
+      },
+      csv = utils::read.csv(f, stringsAsFactors = FALSE, check.names = FALSE, na.strings = c("", "NA"))
+    )
+    as.data.frame(x)
+  }
+  datasets <- stats::setNames(Map(read, files, ext), name)
+  adsl <- datasets$ADSL
+  if (is.null(adsl) || !all(c("USUBJID", "ARM") %in% names(adsl))) {
+    stop("[lumen] The story needs ADSL with USUBJID and ARM. Found: ", toString(names(datasets)), call. = FALSE)
+  }
+  if (!"AGEGR1" %in% names(adsl) && is.numeric(adsl$AGE)) {
+    adsl$AGEGR1 <- factor(ifelse(adsl$AGE < 65, "<65", ">=65"), levels = c("<65", ">=65"))
+    attr(adsl$AGEGR1, "label") <- "Age Group"
+  }
+  datasets$ADSL <- adsl
+  if (!is.null(datasets$ADAE) && "AEDECOD" %in% names(datasets$ADAE)) {
+    datasets$ADAE <- suppressWarnings(decode_ae_terms(datasets$ADAE))
+  }
+  message(sprintf("[lumen] Story data from %s: %s", dir, toString(names(datasets))))
+  list(
+    datasets = datasets, meta = list(),
+    source = list(source = "files", data_dir = normalizePath(dir, winslash = "/")),
+    created = Sys.time()
+  )
 }
 
 #' @rdname story_data
@@ -222,6 +318,33 @@ story_json <- function(data) {
 }
 
 # ---- Helpers -----------------------------------------------------------------
+
+#' Password lock of the story: a salt and the SHA-256 hash of "salt:password"
+#'
+#' The page hashes what the reader types the same way and compares.
+#' @return `NULL` (no password) or `list(salt, hash)`.
+#' @noRd
+story_lock <- function(password, salt = NULL) {
+  if (is.null(password) || isFALSE(password)) return(NULL)
+  if (is.numeric(password)) password <- as.character(password) # e.g. a Quarto parameter 1234
+  if (!is.character(password) || length(password) != 1L || is.na(password)) {
+    stop("[lumen] password must be a single string (or NULL for no password).", call. = FALSE)
+  }
+  if (!nzchar(password)) return(NULL)
+  if (is.null(salt)) {
+    # no use of R's random number generator (it would change the user's random stream)
+    salt <- substr(digest::digest(list(Sys.time(), Sys.getpid(), tempfile()), algo = "sha256"), 1L, 16L)
+  }
+  list(salt = salt, hash = digest::digest(enc2utf8(paste0(salt, ":", password)), algo = "sha256", serialize = FALSE))
+}
+
+#' Is `given` (from the page) the password? Compares hashes, not the strings.
+#' @noRd
+story_password_ok <- function(given, password) {
+  if (!is.character(given) || length(given) != 1L || is.na(given) || !nzchar(given)) return(FALSE)
+  hash <- function(x) digest::digest(enc2utf8(x), algo = "sha256", serialize = FALSE)
+  identical(hash(given), hash(password))
+}
 
 #' @noRd
 story_or <- function(x, y) {
