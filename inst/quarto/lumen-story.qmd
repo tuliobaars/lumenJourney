@@ -1,0 +1,69 @@
+---
+# Lumen study story - Quarto template (created by lumen::story_quarto()).
+#
+# Render:   quarto render lumen-story.qmd
+#           quarto render lumen-story.qmd -P source:synthetic -P N:600 -P seed:11
+#           quarto render lumen-story.qmd -P profile:cardiology
+# Output:   lumen-story.html, one self-contained file (no server, works offline).
+pagetitle: "Study story"
+format:
+  html:
+    embed-resources: true
+    theme: none
+    document-css: false
+    page-layout: custom
+    toc: false
+    anchor-sections: false
+    smooth-scroll: false
+params:
+  source: "bundled"     # "bundled", "synthetic" or "parquet"
+  N: 400                # synthetic source: number of patients
+  seed: 2025            # synthetic source: seed (same seed, same study)
+  parquet_dir: ""       # parquet source: folder with adsl.parquet, adae.parquet, ...
+  profile: "auto"       # fictitious study: oncology, cardiology, neurology, immunology,
+                        # infectious_disease, metabolic, "none"; "auto" = oncology for synthetic data
+  theme: "dark"         # "dark", "light" or "auto"
+  title: ""             # headline; empty = the profile's study name or the study ID
+  subtitle: ""
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: data
+library(lumen)
+
+lumen_data <- load_lumen_data(
+  source = params$source,
+  synthetic = list(N = as.integer(params$N), seed = as.integer(params$seed)),
+  parquet_dir = if (nzchar(params$parquet_dir)) params$parquet_dir else "cache",
+  cache_global = FALSE
+)
+```
+
+```{r}
+#| label: notes
+# Commentary from the study team, shown as "Note from the study team" cards.
+# Available places: overview, journey, population, efficacy, safety, explore.
+# Leave a note out (or the whole list empty) to show no card. A blank line
+# inside a note starts a new paragraph.
+notes <- list(
+  # overview = "The primary endpoint was overall survival in the intent-to-treat population.",
+  # efficacy = "Write the key efficacy message here.",
+  # safety = "Write the key safety message here."
+)
+```
+
+```{r}
+#| label: story
+story_quarto_block(story_data(
+  lumen_data,
+  title = if (nzchar(params$title)) params$title,
+  subtitle = if (nzchar(params$subtitle)) params$subtitle,
+  profile = params$profile,
+  theme = params$theme,
+  notes = notes
+))
+```
