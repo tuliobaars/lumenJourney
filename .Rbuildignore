@@ -18,7 +18,4 @@
 ^\.gitignore$
 \.DS_Store$
 ^__MACOSX$
-^\.quarto$
-^inst/quarto/\.quarto$
-^inst/quarto/.*\.html$
-^inst/quarto/.*_files$
+^import-suite$

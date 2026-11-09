@@ -104,7 +104,7 @@ export_story_html <- function(file = "lumen-story.html",
   dir.create(dirname(file), showWarnings = FALSE, recursive = TRUE)
   writeBin(charToRaw(enc2utf8(as.character(html))), file)
   message(sprintf("[lumen] Study story written to %s (%.1f MB)", file, file.size(file) / 1024^2))
-  if (isTRUE(open)) utils::browseURL(normalizePath(file))
+  #if (isTRUE(open)) utils::browseURL(normalizePath(file))
   invisible(file)
 }
 

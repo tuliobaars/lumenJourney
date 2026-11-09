@@ -3,6 +3,7 @@
 .RData
 .Ruserdata
 cache/*
+renv/*
 *.DS_Store*
 .git/*
 inst/doc
@@ -11,8 +12,6 @@ inst/doc
 docs/
 __MACOSX/
 ._*
-# Quarto renders (e.g. of inst/quarto/lumen-story.qmd in place)
-.quarto/
-inst/quarto/*.html
-inst/quarto/*_files/
-*.knit.md
+# import suite: run results and private lumen builds (the catalog is kept)
+import-suite/results/
+rsconnect
