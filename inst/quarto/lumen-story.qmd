@@ -4,7 +4,6 @@
 # Render:   quarto render lumen-story.qmd
 #           quarto render lumen-story.qmd -P area:cardiology -P patients:612 -P arms:4
 #           quarto render lumen-story.qmd -P data_dir:path/to/adam
-#           quarto render lumen-story.qmd -P password:another-password
 # Output:   lumen-story.html, one self-contained file (no server, works offline).
 #           Readers can still change the study in it (button "Study setup").
 pagetitle: "Study story"
@@ -21,7 +20,7 @@ params:
   # --- study setup (the same options as the "Study setup" panel) -------------
   area: "auto"          # oncology, cardiology, neurology, immunology, infectious_disease,
                         # metabolic, "none"; "auto" = oncology for synthetic data
-  patients: 0           # 20 to 1500; 0 = the area's default (e.g. 386)
+  patients: 0           # 0 = the area's default (e.g. 386)
   arms: 0               # treatment groups incl. placebo: 2, 3 or 4; 0 = the study design
   allocation: "design"  # "design", "equal" or "2:1"
   countries: "auto"     # "auto" (at least one per 10 patients) or a number
@@ -38,7 +37,6 @@ params:
   title: ""             # headline; empty = the study name
   subtitle: ""
   theme: "dark"         # "dark", "light" or "auto"
-  password: "health"    # readers enter it to open the page; "" = no password
 execute:
   echo: false
   warning: false
@@ -89,7 +87,6 @@ story_quarto_block(story_data(
   title = text_or_null(params$title),
   subtitle = text_or_null(params$subtitle),
   theme = params$theme,
-  password = text_or_null(params$password),
   notes = notes
 ))
 ```

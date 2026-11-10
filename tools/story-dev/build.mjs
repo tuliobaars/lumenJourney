@@ -5,10 +5,7 @@
 //   node tools/story-dev/build.mjs out.html [payload.json] [--area=cardiology] [--source=simulated]
 //        [--patients=612] [--arms=4] [--allocation=equal] [--countries=25] [--effect=stronger]
 //        [--seed=7] [--drug=Lumenib] [--study_name=LUMEN-1] [--theme=light] [--mode=shiny] [--n=400]
-//        [--password=health]  (the default, like lumen.story_password; --password= for no lock)
-//        [--lock=server]      (the page of a locked Shiny app; see smoke tests)
 import { readFileSync, writeFileSync } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mockPayload } from "./mock-data.mjs";
@@ -26,14 +23,6 @@ data.meta.theme = opt("theme", "dark");
 const setup = {};
 for (const k of ["area", "source", "patients", "arms", "allocation", "countries", "effect", "seed", "drug", "study_name"]) if (opt(k) != null) setup[k] = opt(k);
 if (!data.meta.setup || Object.keys(setup).length) data.meta.setup = Object.assign({ area: "auto" }, data.meta.setup || {}, setup);
-// password lock, as story_data(password = ) writes it (Shiny mode: the lock of the saved files)
-const password = opt("password", "health");
-if (password) {
-  const salt = randomBytes(8).toString("hex");
-  data.meta.lock = { salt, hash: createHash("sha256").update(`${salt}:${password}`, "utf8").digest("hex") };
-} else delete data.meta.lock;
-// --lock=server: the page of a locked Shiny app (the server checks the password)
-if (opt("lock") === "server") data.meta.lock = { server: true, title: null };
 if (mode === "shiny") data.meta.shiny = { max_n: 1500, upload: true, folder: true, max_upload_mb: 500 };
 const safe = (x) => JSON.stringify(x).replaceAll("<", "\\u003c");
 const profiles = JSON.parse(asset("profiles.json"));

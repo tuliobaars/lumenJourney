@@ -1,21 +1,45 @@
-# Orchestrator: catalog -> draw -> for each study: generate, write SAS, run the
-# three outputs, check, write parquet, run, check, compare formats, delete the
-# data -> next study. The report and the state are saved after every step.
+# Orchestrator: catalog -> draw -> studies run in parallel on a pool of workers
+# (R/scheduler.R, R/worker.R): generate, write SAS, run the outputs, check, write
+# parquet, run, check, compare formats, delete the data. The report, the
+# PASS/FAIL page and the state are saved after every study.
+
+# Profiles: `quick` (default, about two minutes for 30 studies) and `full`
+# (every heavy check on every study). Any setting can be overridden.
+suite_profiles <- function() {
+  list(
+    quick = list(max_patients = 150L, quarto_cli = "sample", shiny_live = "sample", probe_mode = "quick", study_timeout = 300L),
+    full = list(max_patients = 2000L, quarto_cli = "all", shiny_live = "all", probe_mode = "full", study_timeout = 3600L)
+  )
+}
+
+# one worker per core, limited by memory (a worker = R + lumen + a headless browser, about 1.2 GB; keep
+# 40% of the memory free) and at most 8: an 8 GB laptop gets 4 workers, 16 GB gets 8
+default_workers <- function() {
+  cores <- cpu_cores()
+  mem <- total_memory_gb()
+  by_mem <- if (is.finite(mem)) floor(mem * 0.6 / 1.2) else cores
+  max(1L, as.integer(min(cores, by_mem, 8L)))
+}
 
 suite_defaults <- function() {
   list(
     n = 30L, seed = NULL, studies = NULL, where = NULL, stratify = NULL,
     formats = c("sas7bdat", "parquet"), plan = "both",
     outputs = c("html", "quarto", "shiny"),
-    max_patients = 2000L,
+    profile = "quick", workers = NULL,
+    max_patients = NULL, quarto_cli = NULL, shiny_live = NULL, probe_mode = NULL, study_timeout = NULL,
+    fail_on = "warning",
     catalog = NULL, rebuild_catalog = FALSE, catalog_size = 1000L, catalog_seed = 20250611L,
     out_dir = NULL, run_id = NULL, resume = NULL, rerun = NULL, rerun_failed = NULL,
     keep_data = FALSE, keep_outputs = "failed",
     browser = "auto", chrome = NULL, python = NULL,
     quarto = "auto", quarto_bin = NULL,
     lumen = "source",
-    timeout = 900L, startup_timeout = 300L, browser_timeout = 240L, perf_limit = 120,
-    shiny_upload = TRUE, shiny_folder = TRUE, shiny_server = TRUE, max_upload_mb = NULL,
+    timeout = 900L, startup_timeout = 120L, browser_timeout = 180L, perf_limit = 120, max_upload_mb = NULL,
+    worker_start_timeout = 180L, step_warn = 90L,
+    password = "auto",   # password of locked stories: "auto" (lumen's default), a text, or "none"
+    live = TRUE, live_open = TRUE, live_port = NULL,   # live page of the run (console runs)
+    fault = NULL, # internal: simulate failures to test the suite itself ("boot", "hang", "study")
     dry_run = FALSE
   )
 }
@@ -30,7 +54,12 @@ suite_defaults <- function() {
 #' @param formats file formats ("sas7bdat", "parquet")
 #' @param plan "both" (every study: SAS first, then parquet) or "split" (half of the studies SAS, half parquet)
 #' @param outputs story outputs to run ("html", "quarto", "shiny")
-#' @param max_patients cap on generated participants per study (Inf: as specified)
+#' @param profile "quick" (default: 150 participants, heavy checks on a sample) or "full"
+#' @param workers parallel workers (default: CPU cores, limited by memory, at most 8); 0 runs every study in this R process
+#' @param max_patients cap on generated participants per study (Inf: as specified); default from the profile
+#' @param quarto_cli,shiny_live "all", "sample" (one study per format) or "none": real Quarto renders and live Shiny apps in a browser
+#' @param probe_mode browser check of each story page: "full", "quick", "load" or "none"
+#' @param fail_on a test FAILs on "error", "warning" (default) or "attention" findings
 #' @param resume run ID to continue (skips what is done); rerun: run ID whose draw is repeated in a new run;
 #'   rerun_failed: run ID whose studies with errors or warnings are repeated
 #' @param keep_data keep the generated files after each study (default: deleted to free space)
@@ -38,17 +67,26 @@ suite_defaults <- function() {
 #' @param browser "auto", "chromote", "playwright", "chrome" or "none"
 #' @param quarto "auto", "cli", "rmarkdown" or "none"
 #' @param lumen "source" (install this project's source into a private library) or "installed"
+#' @param live open a live page of the run in the browser (updates by itself); live_open = FALSE only serves it
+#'   (the address is printed), live_port = a fixed port
 run_import_suite <- function(...) {
   cfg <- utils::modifyList(suite_defaults(), list(...))
+  cfg$profile <- match.arg(cfg$profile, names(suite_profiles()))
+  prof <- suite_profiles()[[cfg$profile]]
+  for (k in names(prof)) if (is.null(cfg[[k]])) cfg[[k]] <- prof[[k]]
+  cfg$workers <- cfg$workers %||% default_workers()
+  cfg$fail_on <- match.arg(cfg$fail_on, c("error", "warning", "attention"))
+  cfg$probe_mode <- match.arg(cfg$probe_mode, c("full", "quick", "load", "none"))
+  for (k in c("quarto_cli", "shiny_live")) cfg[[k]] <- match.arg(cfg[[k]], c("all", "sample", "none"))
   sdir <- normalizePath(suite_dir(), winslash = "/", mustWork = TRUE)
-  project <- normalizePath(file.path(sdir, ".."), winslash = "/")
+  project <- suite_project(sdir)
   cfg$out_dir <- cfg$out_dir %||% file.path(sdir, "results")
   cfg$catalog <- cfg$catalog %||% file.path(sdir, "catalog", "lumen_study_catalog.parquet")
   cfg$outputs <- match.arg(cfg$outputs, c("html", "quarto", "shiny"), several.ok = TRUE)
   cfg$formats <- match.arg(cfg$formats, suite_formats(), several.ok = TRUE)
   cfg$plan <- match.arg(cfg$plan, c("both", "split"))
   cfg$keep_outputs <- match.arg(cfg$keep_outputs, c("failed", "all", "none"))
-  need_pkgs(c("arrow", "haven", "jsonlite", "callr"))
+  need_pkgs(c("arrow", "haven", "jsonlite", "callr", "processx", "knitr", "rmarkdown", "shiny"))
 
   # ---- catalog ---------------------------------------------------------------------------------------
   if (isTRUE(cfg$rebuild_catalog) || !file.exists(cfg$catalog)) {
@@ -65,7 +103,7 @@ run_import_suite <- function(...) {
     sf <- file.path(cfg$out_dir, cfg$resume, "state.rds")
     if (!file.exists(sf)) stop("No run to resume: ", sf, call. = FALSE)
     state <- readRDS(sf)
-    keep <- c("resume", "timeout", "browser", "chrome", "python", "quarto", "quarto_bin", "keep_data", "keep_outputs")
+    keep <- c("resume", "timeout", "browser", "chrome", "python", "quarto", "quarto_bin", "keep_data", "keep_outputs", "live", "live_open", "live_port")
     state$config[keep] <- cfg[keep]
     cfg <- state$config
     suite_log("Resuming run ", state$run_id)
@@ -89,34 +127,54 @@ run_import_suite <- function(...) {
     return(invisible(state))
   }
 
-  # ---- environment -------------------------------------------------------------------------------------
-  env <- prepare_environment(cfg, project, run_dir)
-  state$env <- env$summary
-  state$harness <- unique(c(state$harness, env$harness))
-  utils::write.csv(draw_table(state$draw, catalog), file.path(run_dir, "draw.csv"), row.names = FALSE)
-  save_state(state, run_dir)
-
-  opts <- cfg[c("timeout", "startup_timeout", "browser_timeout", "perf_limit", "shiny_upload", "shiny_folder", "shiny_server", "max_upload_mb")]
-  for (i in seq_len(nrow(state$draw))) {
-    sid <- state$draw$study_id[i]
-    if (isTRUE(state$studies[[sid]]$done)) next
-    spec <- as.list(catalog[match(sid, catalog$study_id), ])
-    suite_log(sprintf("[%d/%d] %s \u2014 %s (%s, phase %s, %s planned)", i, nrow(state$draw), sid, spec$study_name,
-                      spec$therapeutic_area, spec$phase, fmt_int(spec$n_patients)))
-    state <- run_one_study(state, spec, state$draw$formats[[i]], env, opts, run_dir)
-    save_state(state, run_dir)
+  # ---- the live page (console runs): serves the progress and results while the run goes on -------------
+  if (isTRUE(cfg$live)) {
+    write_phase(run_dir, state, "preparing", "Preparing the run")
+    save_state(state, run_dir, reports = FALSE)
+    live_start(run_dir, port = cfg$live_port, open = !identical(cfg$live_open, FALSE))
+    on.exit(live_stop(), add = TRUE)
   }
-  state$finished <- Sys.time()
-  save_state(state, run_dir)
-  f <- all_findings(state)
-  suite_log(sprintf("Done: %d errors, %d warnings, %d attention points. Report: %s", sum(f$severity == "ERROR"),
-                    sum(f$severity == "WARNING"), sum(f$severity == "ATTENTION"), file.path(run_dir, "report.md")))
+
+  # ---- environment and the run (a failure is written to status.json for the dashboard) ------------------
+  state <- tryCatch({
+    # ---- environment -------------------------------------------------------------------------------------
+    write_phase(run_dir, state, "preparing", "Preparing: lumen from the project source, Quarto, browser")
+    env <- prepare_environment(cfg, project, run_dir)
+    state$env <- env$summary
+    state$harness <- unique(c(state$harness, env$harness))
+    utils::write.csv(draw_table(state$draw, catalog), file.path(run_dir, "draw.csv"), row.names = FALSE)
+    save_state(state, run_dir)
+
+    suite_log(sprintf("Profile %s: %d workers, %s participants per study at most, Quarto render: %s, live Shiny app: %s, browser check: %s",
+                      cfg$profile, cfg$workers, fmt_int(cfg$max_patients), cfg$quarto_cli, cfg$shiny_live, cfg$probe_mode))
+    if (cfg$probe_mode == "none") env$browser <- list(backend = "none", note = "browser checks switched off (probe_mode = none)")
+    state <- run_scheduler(state, catalog, env, cfg, run_dir)
+    f <- all_findings(state)
+    verdicts <- vapply(state$studies, function(st) study_tests(st, cfg$fail_on)$verdict %||% "?", "")
+    suite_log(sprintf("%s in %s: %d PASS, %d FAIL, %d could not be tested (%d errors, %d warnings, %d attention points). Report: %s",
+                      if (isTRUE(state$stopped)) "Stopped" else "Done", fmt_secs(as.numeric(difftime(state$finished, state$started, units = "secs"))),
+                      sum(verdicts == "PASS"), sum(verdicts == "FAIL"), sum(verdicts == "ERROR"), sum(f$severity == "ERROR"), sum(f$severity == "WARNING"),
+                      sum(f$severity == "ATTENTION"), file.path(run_dir, "report.html")))
+    state
+  }, error = function(e) {
+    msg <- conditionMessage(e)
+    state$phase <- "failed"
+    state$error <- msg
+    state$finished <- Sys.time()
+    try(save_state(state, run_dir), silent = TRUE)
+    write_phase(run_dir, state, "failed", paste("The run failed:", msg), error = msg)
+    stop(e)
+  })
   invisible(state)
 }
 
-save_state <- function(state, run_dir) {
-  saveRDS(state, file.path(run_dir, "state.rds"))
+save_state <- function(state, run_dir, reports = TRUE) {
+  tmp <- file.path(run_dir, "state.rds.tmp")
+  saveRDS(state, tmp, compress = FALSE)
+  file.rename(tmp, file.path(run_dir, "state.rds"))
+  if (!reports) return(invisible())
   writeLines(enc2utf8(render_report(state)), file.path(run_dir, "report.md"), useBytes = TRUE)
+  writeLines(enc2utf8(render_report_html(state)), file.path(run_dir, "report.html"), useBytes = TRUE)
   write_findings_csv(state, file.path(run_dir, "findings.csv"))
 }
 
@@ -208,12 +266,6 @@ prepare_environment <- function(cfg, project, run_dir) {
     harness <- c(harness, "lumen = installed: the installed package is tested, which may differ from the project source.")
   }
   env <- list(libs = libs)
-  cf <- run_lumen_task("config", list(), env, 300)
-  if (!is.null(cf$error)) stop("lumen could not be loaded in a fresh R process: ", cf$error, call. = FALSE)
-  js <- paste(readLines(cf$value$js, warn = FALSE), collapse = "\n")
-  block <- regmatches(js, regexpr("var COUNTRIES = \\{[^}]*\\}", js))
-  env$cfg <- list(subject_vars = cf$value$subject_vars,
-                  js_countries = regmatches(block, gregexpr("[A-Z]{3}(?=: \\[)", block, perl = TRUE))[[1]])
   env$browser <- detect_browser(cfg$browser, cfg$chrome, cfg$python)
   if (env$browser$backend == "none") harness <- c(harness, paste("Browser checks did not run:", env$browser$note))
   else if (!is.null(env$browser$note)) harness <- c(harness, env$browser$note)
@@ -224,10 +276,8 @@ prepare_environment <- function(cfg, project, run_dir) {
                                 "They test lumen's reader (haven::read_sas) on real sas7bdat structure, not files produced by SAS software.",
                                 "Factors are written as text, as SAS would (haven would otherwise store their integer codes)."))
   }
-  pk <- cf$value$packages
   env$summary <- list(
-    lumen_note = lumen_note, r = cf$value$r,
-    pkg_note = paste(sprintf("%s %s", names(pk), pk), collapse = ", "),
+    lumen_note = lumen_note, r = R.version.string, pkg_note = "",
     quarto_note = switch(env$quarto$mode, cli = sprintf("Quarto CLI %s (%s)", env$quarto$version, env$quarto$bin),
                          rmarkdown = sprintf("emulated with rmarkdown (%s): Quarto CLI not found", env$quarto$version), env$quarto$note),
     browser_note = switch(env$browser$backend, none = paste("none \u2014", env$browser$note),
@@ -253,8 +303,11 @@ install_lumen_source <- function(project, lib_root) {
   suite_log("Installing lumen from source into ", lib, " ...")
   log <- file.path(lib_root, paste0("install-", hash, ".log"))
   rbin <- file.path(R.home("bin"), "R")
-  status <- system2(rbin, c("CMD", "INSTALL", "--no-docs", "--no-html", "--no-multiarch", "-l", shQuote(lib), shQuote(project)),
-                    stdout = log, stderr = log, env = paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = .Platform$path.sep))))
+  # run in the background and wait (the live page keeps answering meanwhile)
+  px <- processx::process$new(rbin, c("CMD", "INSTALL", "--no-docs", "--no-html", "--no-multiarch", "-l", lib, project),
+                              stdout = log, stderr = "2>&1", env = c("current", R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)))
+  while (px$is_alive()) live_service(0.2)
+  status <- px$get_exit_status()
   if (!identical(as.integer(status), 0L)) {
     unlink(lib, recursive = TRUE)
     stop("Installing lumen from source failed (see ", log, "):\n", paste(utils::tail(readLines(log, warn = FALSE), 15), collapse = "\n"), call. = FALSE)
@@ -271,107 +324,3 @@ files_hash_file <- function(files) {
   tmp
 }
 
-# ---- one study -----------------------------------------------------------------------------------------------
-run_one_study <- function(state, spec, formats, env, opts, run_dir) {
-  sid <- spec$study_id
-  cfg <- state$config
-  st <- state$studies[[sid]] %||% list(spec = spec, formats = list())
-  work <- file.path(run_dir, "work", sid)
-  t0 <- Sys.time()
-  gen <- tryCatch(generate_study(spec, cfg$max_patients), error = function(e) e)
-  st$gen_seconds <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
-  if (inherits(gen, "error")) {
-    C <- collector("generate")
-    C$add("HARNESS", "GENERATE-ERROR", sprintf("The data generator failed for this study: %s", conditionMessage(gen)))
-    st$gen_findings <- C$get()
-    st$done <- TRUE
-    state$studies[[sid]] <- st
-    suite_log("generator failed: ", conditionMessage(gen), .indent = 1)
-    return(state)
-  }
-  st$N <- gen$truth$N
-  st$notes <- gen$truth$notes
-  st$datasets <- data.frame(dataset = names(gen$datasets), rows = vapply(gen$datasets, nrow, 1L), cols = vapply(gen$datasets, ncol, 1L),
-                            stringsAsFactors = FALSE)
-  suite_log(sprintf("generated %s datasets for %s participants in %s", length(gen$datasets), fmt_int(gen$truth$N), fmt_secs(st$gen_seconds)), .indent = 1)
-  state$studies[[sid]] <- st
-  payloads <- list()
-  for (fmt in formats) {
-    if (isTRUE(st$formats[[fmt]]$done)) { payloads[[fmt]] <- NULL; next }
-    fs <- list(outputs = list(), findings = new_findings())
-    data_dir <- file.path(work, fmt, "data")
-    out_dir <- file.path(work, fmt, "outputs")
-    w <- tryCatch(write_study_files(gen$datasets, data_dir, fmt, spec, gen$truth), error = function(e) e)
-    if (inherits(w, "error")) {
-      fs$error <- conditionMessage(w)
-      C <- collector("write")
-      C$add("HARNESS", "WRITE-ERROR", sprintf("The %s files could not be written: %s", fmt, conditionMessage(w)))
-      fs$findings <- C$get()
-    } else {
-      fs$write <- w[c("manifest", "extras")]
-      notes <- w$harness_notes[!grepl("write_sas\\(\\)` was deprecated|write_xpt", w$harness_notes)] # already explained
-      state$harness <- unique(c(state$harness, if (length(notes)) paste("While writing files:", notes)))
-      suite_log(sprintf("%s: %d files, %s", fmt, nrow(w$manifest), fmt_bytes(sum(w$manifest$bytes))), .indent = 1)
-      files <- list.files(data_dir, pattern = sprintf("\\.%s$", fmt), ignore.case = TRUE, full.names = TRUE)
-      results <- list()
-      if ("html" %in% cfg$outputs) results$html <- run_output_html(data_dir, file.path(out_dir, "html"), env, opts)
-      if ("quarto" %in% cfg$outputs) results$quarto <- run_output_quarto(data_dir, file.path(out_dir, "quarto"), env, opts)
-      if ("shiny" %in% cfg$outputs) results$shiny <- run_output_shiny(data_dir, file.path(out_dir, "shiny"), env, opts, files)
-      # payloads of every output and sub-output
-      pl <- list()
-      for (o in names(results)) {
-        if (!is.null(results[[o]]$payload)) pl[[o]] <- results[[o]]$payload
-        for (so in names(results[[o]]$sub)) {
-          s <- results[[o]]$sub[[so]]
-          if (!is.null(s$payload)) pl[[so]] <- s$payload
-          if (!is.null(s$payload_folder)) pl[[paste0(so, " (folder)")]] <- s$payload_folder
-        }
-      }
-      ref <- if (!is.null(pl$html)) "html" else if (length(pl)) names(pl)[1] else NULL
-      data_f <- new_findings()
-      if (!is.null(ref)) {
-        data_f <- check_payload(pl[[ref]], gen, spec, env$cfg, output = sprintf("data (%s)", ref), format = fmt)
-        data_f <- rbind(data_f, check_cross_output(pl, ref))
-        payloads[[fmt]] <- pl[[ref]]
-      }
-      if (!is.null(results$html)) {
-        data_f <- rbind(data_f, check_datasets_read(results$html$messages, names(gen$datasets), w$extras))
-      }
-      run_f <- do.call(rbind, c(list(new_findings()), lapply(results, `[[`, "findings")))
-      fs$findings <- rbind(run_f, data_f)
-      fs$outputs <- lapply(results, summarise_output)
-      for (o in names(results)) {
-        suite_log(sprintf("%-7s %-12s %s", o, results[[o]]$status, fmt_secs(results[[o]]$seconds %||% NA)), .indent = 2)
-      }
-      ff <- fs$findings
-      suite_log(sprintf("%s: %d errors, %d warnings, %d attention points", fmt, sum(ff$severity == "ERROR"), sum(ff$severity == "WARNING"),
-                        sum(ff$severity == "ATTENTION")), .indent = 1)
-      keep_out <- cfg$keep_outputs == "all" || (cfg$keep_outputs == "failed" && any(ff$severity == "ERROR"))
-      if (!keep_out) unlink(out_dir, recursive = TRUE)
-      if (!isTRUE(cfg$keep_data)) unlink(data_dir, recursive = TRUE)
-      rm(results, pl)
-    }
-    fs$done <- TRUE
-    st$formats[[fmt]] <- fs
-    state$studies[[sid]] <- st
-    save_state(state, run_dir)
-  }
-  if (all(suite_formats() %in% names(payloads))) {
-    st$cross <- check_cross_format(payloads[["sas7bdat"]], payloads[["parquet"]])
-  }
-  st$done <- TRUE
-  state$studies[[sid]] <- st
-  # free memory before the next study
-  if (!isTRUE(cfg$keep_data) && dir.exists(work) && !length(list.files(work, recursive = TRUE))) unlink(work, recursive = TRUE)
-  rm(gen, payloads)
-  invisible(gc(verbose = FALSE))
-  state
-}
-
-summarise_output <- function(r) {
-  s <- r[c("output", "status", "seconds", "error", "bytes", "payload_bytes", "notes")]
-  s$browser <- if (!is.null(r$browser)) list(backend = r$browser$backend, ok = r$browser$ok, ready_ms = r$browser$main$ready_ms,
-                                             sections = unlist(r$browser$main$sections))
-  s$sub <- lapply(r$sub, function(x) x[c("output", "status", "seconds", "error", "payload_bytes", "notes")])
-  s
-}

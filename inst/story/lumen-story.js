@@ -787,7 +787,7 @@
     if (setup.source === 'simulated' && base && base.meta) ['notes', 'teal_url', 'theme', 'mode', 'shiny', 'max_n', 'generated', 'version', 'filters', 'subgroups']
       .forEach(function (f) { if (base.meta[f] != null && !(Array.isArray(base.meta[f]) && !base.meta[f].length && f !== 'notes')) d.meta[f] = base.meta[f]; });
     if (setup.area !== 'none') d = buildStudy(d, setup);
-    if (base && base.meta && base.meta.keep_title && base.meta.title) { // a title given in R wins
+    if (base && base.meta && (base.meta.keep_title || base.meta.title_fixed) && base.meta.title) { // a title given in R wins
       d.meta.title = base.meta.title;
       if (base.meta.subtitle) d.meta.subtitle = base.meta.subtitle;
       if (d.meta.profile) d.meta.profile.title = base.meta.title;
@@ -1739,6 +1739,7 @@
       onclick: function () { setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); } },
       h('span', { 'class': 'ls-i-theme' }));
     var saveBtn = h('button', { type: 'button', 'class': 'ls-pill-btn', title: 'Download this story as a single HTML file', onclick: saveStandalone }, 'Save');
+    var pdfBtn = h('button', { type: 'button', 'class': 'ls-pill-btn', title: 'This story as a journal-style article, to save as PDF', onclick: function () { openArticle(); } }, 'PDF');
     var setupBtn = PROFILES ? h('button', { type: 'button', 'class': 'ls-pill-btn ls-accent ls-setup-btn', title: 'Change the disease area, patients, arms, countries \u2014 or load your own data',
       onclick: function () { openSetup(); } }, h('span', { 'class': 'ls-i-gear', 'aria-hidden': 'true' }), h('span', null, 'Study setup')) : null;
     var menuBtn = h('button', { type: 'button', 'class': 'ls-icon-btn ls-menu-btn', 'aria-label': 'Menu', onclick: function () { openMenu(links); } }, h('span', { 'class': 'ls-i-menu' }));
@@ -1751,7 +1752,7 @@
           D.profile ? h('button', { type: 'button', 'class': 'ls-badge', title: 'A fictitious study built on synthetic data, with treatment effects added for demonstration. Click to change it.',
             onclick: function () { openSetup(); } }, 'Fictitious study') :
             D.meta.is_synthetic ? h('span', { 'class': 'ls-badge', title: 'Synthetic data: for demonstration only' }, 'Synthetic data') : null,
-          setupBtn, saveBtn, themeBtn, menuBtn)));
+          setupBtn, saveBtn, pdfBtn, themeBtn, menuBtn)));
     var progress = h('div', { 'class': 'ls-progress' }, h('span'));
     // scroll spy + progress
     var onScroll = function () {
@@ -3052,7 +3053,7 @@
           (m.teal_url ? ' For the full analysis, open the <a href="' + esc(m.teal_url) + '" target="_blank" rel="noopener">teal analysis app</a>.' : '')])),
       h('p', { 'class': 'ls-colophon' }, h('span', { 'class': 'ls-logo', 'aria-hidden': 'true' }), 'Lumen study story \u00b7 built on the teal.gallery analyses \u00b7 ',
         h('button', { type: 'button', 'class': 'ls-link', onclick: saveStandalone }, 'Save as HTML'), ' \u00b7 ',
-        h('button', { type: 'button', 'class': 'ls-link', onclick: function () { window.print(); } }, 'Print / PDF'))));
+        h('button', { type: 'button', 'class': 'ls-link', onclick: function () { openArticle(); } }, 'PDF article'))));
     return foot;
   }
 
@@ -3438,6 +3439,781 @@
     toast('Loaded ' + (D.meta.data_dir ? D.meta.data_dir + ': ' : 'the study: ') + plural(D.N, 'patient') + ', ' + plural(D.plannedArms.length, 'group') + '.');
   }
 
+  // Article: the story as a journal-style PDF ------------------------------------------
+  // A print layout built from the same numbers as the page, in the manner of a journal
+  // article (Nature, Science, JAMA): title and standfirst, key points, structured
+  // abstract, then participants, the patient journey (one panel per step), efficacy,
+  // safety and measurements, with numbered figures and three-line tables, methods and
+  // article information. It always uses the light "paper" style, follows the current
+  // study, comparison and filters, and is opened as a preview ("PDF" button) that the
+  // browser saves as PDF (print dialog), or printed headlessly by lumen::export_story_pdf().
+  var ART = { host: null, style: null, auto: false };
+  function artPct(x, n, d) { return n ? fmt.int(x) + ' (' + (100 * x / n).toFixed(d == null ? 1 : d) + ')' : '\u2013'; }
+  function artCI(lo, hi, d, pct) {
+    var f = function (v) { return v == null || !isFinite(v) ? 'NR' : pct ? (100 * v).toFixed(d == null ? 1 : d) : Number(v).toFixed(d == null ? 2 : d); };
+    return f(lo) + '\u2013' + f(hi);
+  }
+  function artMed(fit) {
+    if (!fit || !fit.n) return '\u2013';
+    if (fit.median == null) return 'NR';
+    return fmt.num(fit.median) + ' (' + (fit.medianLo != null ? fmt.num(fit.medianLo) : 'NR') + '\u2013' + (fit.medianHi != null ? fmt.num(fit.medianHi) : 'NR') + ')';
+  }
+  function artHeadN(name, n) { return [name, h('br'), h('span', { 'class': 'lsa-n' }, '(n = ' + fmt.int(n) + ')')]; }
+  function artP(p) { return p == null || !isFinite(p) ? '\u2013' : p < 0.001 ? '<.001' : p < 0.01 ? p.toFixed(3).replace(/^0/, '') : p.toFixed(2).replace(/^0/, ''); }
+  function artPlain(html) { var t = document.createElement('div'); t.innerHTML = html; return t.textContent; }
+  function artTitle() {
+    var m = D.meta;
+    return m.title || (D.profile && D.profile.title) || ('Study ' + (m.study_id || ''));
+  }
+
+  // a three-line table: head = [labels], rows = [{ label, cells, group, indent, strong }]
+  function artTable(no, caption, head, rows, notes, opts) {
+    opts = opts || {};
+    var table = h('table', { 'class': 'lsa-tab' + (opts.cls ? ' ' + opts.cls : '') },
+      h('thead', null, h('tr', null, head.map(function (x, j) { return h('th', { 'class': j ? 'lsa-num' : null }, x); }))),
+      h('tbody', null, rows.map(function (r) {
+        if (r.group) return h('tr', { 'class': 'lsa-group' }, h('td', { colspan: head.length }, r.group));
+        return h('tr', { 'class': (r.indent ? 'lsa-indent' : '') + (r.strong ? ' lsa-strong' : '') },
+          h('td', null, r.label), r.cells.map(function (c) { return h('td', { 'class': 'lsa-num' }, c == null ? '\u2013' : c); }));
+      })));
+    return h('figure', { 'class': 'lsa-table' + (opts.wide ? '' : '') },
+      h('figcaption', null, h('b', null, 'Table ' + no + '. '), caption), table,
+      notes && notes.length ? h('p', { 'class': 'lsa-tnote' }, notes.join(' ')) : null);
+  }
+  function artFigure(no, title, legendText, content, opts) {
+    opts = opts || {};
+    return h('figure', { 'class': 'lsa-fig' + (opts.cls ? ' ' + opts.cls : '') }, content,
+      h('figcaption', null, h('b', null, 'Figure ' + no + '. '), h('b', { 'class': 'lsa-figtitle' }, title), Array.isArray(legendText) ? legendText : legendText ? ' ' + legendText : ''));
+  }
+  function artSvg(W, H, label) {
+    return s('svg', { 'class': 'lsa-svg', viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': label || '',
+      preserveAspectRatio: 'xMinYMin meet' });
+  }
+  function artText(svg, x, y, txt, attrs) { var t = s('text', Object.assign({ x: x, y: y }, attrs || {}), String(txt)); svg.appendChild(t); return t; }
+  function artLine(svg, x1, y1, x2, y2, attrs) { svg.appendChild(s('line', Object.assign({ x1: x1, y1: y1, x2: x2, y2: y2 }, attrs || {}))); }
+  function artFit(txt, max) { txt = String(txt); return txt.length > max ? txt.slice(0, Math.max(1, max - 1)) + '\u2026' : txt; }
+
+  // Kaplan-Meier curves with the numbers at risk under the axis
+  function artKM(curves, o) {
+    o = o || {};
+    curves = curves.filter(function (c) { return c.fit && c.fit.n > 0; });
+    var W = o.width || 640, left = o.small ? 64 : 92, right = 14, top = 22, ph = o.small ? 150 : 220;
+    var riskH = 14 + 12 * curves.length, H = top + ph + 30 + riskH + 4;
+    var svg = artSvg(W, H, o.label);
+    if (!curves.length) return svg;
+    var tmax = Math.max.apply(null, curves.map(function (c) { return c.fit.tmax; })) || 1;
+    var tk = ticks(0, tmax, o.small ? 4 : 7), tEnd = Math.max(tmax, tk[tk.length - 1] || tmax);
+    // the y axis starts above 0 when every curve stays high (the ticks say where it starts)
+    var minS = Math.min.apply(null, curves.map(function (c) { return Math.min.apply(null, c.fit.s); }));
+    var y0 = minS > 0.55 ? Math.max(0, Math.floor((minS - 0.06) * 10) / 10) : 0;
+    var x = linear(0, tEnd, left, W - right), y = linear(y0, 1, top + ph, top);
+    var ytk = y0 ? ticks(y0, 1, 4) : [0, 0.25, 0.5, 0.75, 1];
+    ytk.forEach(function (v) {
+      artLine(svg, left, y(v), W - right, y(v), { 'class': v > y0 + 1e-9 ? 'lsa-grid' : 'lsa-axis' });
+      artText(svg, left - 6, y(v) + 3, Math.round(v * 100), { 'class': 'lsa-tick', 'text-anchor': 'end' });
+    });
+    if (y0) svg.appendChild(s('path', { d: 'M' + (left - 4) + ',' + (top + ph - 9) + 'l8,-4M' + (left - 4) + ',' + (top + ph - 5) + 'l8,-4', stroke: '#6b6860', 'stroke-width': 0.8 }));   // axis break
+    artText(svg, 12, top + ph / 2, o.yLabel || 'Probability, %', { 'class': 'lsa-axis-title', transform: 'rotate(-90 12 ' + (top + ph / 2) + ')', 'text-anchor': 'middle' });
+    artLine(svg, left, top, left, top + ph, { 'class': 'lsa-axis' });
+    tk.forEach(function (t) {
+      artLine(svg, x(t), top + ph, x(t), top + ph + 3, { 'class': 'lsa-axis' });
+      artText(svg, x(t), top + ph + 13, fmt.int(t), { 'class': 'lsa-tick', 'text-anchor': 'middle' });
+    });
+    artText(svg, (left + W - right) / 2, top + ph + 26, o.xLabel || 'Time since the start of the study, months', { 'class': 'lsa-axis-title', 'text-anchor': 'middle' });
+    curves.forEach(function (c) {
+      svg.appendChild(s('path', { d: stepPath(c.fit, x, y, 's', c.fit.tmax), fill: 'none', stroke: c.color, 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+      var cens = c.fit.cens.length > 400 ? c.fit.cens.filter(function (q, i) { return i % Math.ceil(c.fit.cens.length / 400) === 0; }) : c.fit.cens;
+      var d = cens.map(function (q) { return 'M' + x(q[0]).toFixed(1) + ',' + (y(q[1]) - 2.5).toFixed(1) + 'v5'; }).join('');
+      if (d) svg.appendChild(s('path', { d: d, stroke: c.color, 'stroke-width': 0.8 }));
+    });
+    // key, above the plot
+    var kx = left;
+    curves.forEach(function (c) {
+      var lbl = artFit(c.label, o.small ? 14 : 28);
+      artLine(svg, kx, 7, kx + 12, 7, { stroke: c.color, 'stroke-width': 1.8 });
+      artText(svg, kx + 15, 10, lbl, { 'class': 'lsa-key' });
+      kx += 24 + lbl.length * (o.small ? 3.9 : 4.1);
+    });
+    if (o.note) artText(svg, left + 8, top + ph - 8, o.note, { 'class': 'lsa-key lsa-key-note' });
+    // numbers at risk
+    var ry = top + ph + 42;
+    artText(svg, 0, ry, 'No. at risk', { 'class': 'lsa-risk-head' });
+    curves.forEach(function (c, i) {
+      var yy = ry + 13 + i * 12;
+      artText(svg, 0, yy, artFit(c.label, o.small ? 10 : 16), { 'class': 'lsa-risk-label', fill: c.color });
+      tk.forEach(function (t) { artText(svg, x(t), yy, fmt.int(atRisk(c.times, t)), { 'class': 'lsa-risk', 'text-anchor': 'middle' }); });
+    });
+    return svg;
+  }
+
+  // forest plot: rows = [{ label, header, res: compareTTE(), all }]
+  function artForest(rows, armA, armB) {
+    var rowH = 15, W = 640, top = 30, left = 262, plotW = 240, nCol = 236, hrCol = 528;
+    var data = rows.filter(function (r) { return r.header || (r.res && r.res.cox); });
+    var H = top + data.length * rowH + 30, svg = artSvg(W, H, 'Subgroup hazard ratios');
+    var cis = data.filter(function (r) { return r.res; }).map(function (r) { return r.res.cox; });
+    var lo = Math.max(0.05, Math.min.apply(null, cis.map(function (c) { return c.lo; }).concat([0.5])));
+    var hi = Math.min(20, Math.max.apply(null, cis.map(function (c) { return c.hi; }).concat([2])));
+    var L0 = Math.log(lo) - 0.08, L1 = Math.log(hi) + 0.08, px = function (v) { return left + (clamp(Math.log(v), L0, L1) - L0) / (L1 - L0) * plotW; };
+    artText(svg, 0, 12, 'Subgroup', { 'class': 'lsa-col-head' });
+    artText(svg, nCol, 12, 'No. of patients', { 'class': 'lsa-col-head', 'text-anchor': 'end' });
+    artText(svg, nCol, 23, armName(armA) + ' / ' + armName(armB), { 'class': 'lsa-tick', 'text-anchor': 'end' });
+    artText(svg, hrCol, 12, 'HR (95% CI)', { 'class': 'lsa-col-head' });
+    var maxN = Math.max.apply(null, data.filter(function (r) { return r.res; }).map(function (r) { return r.res.n[0] + r.res.n[1]; }).concat([1]));
+    artLine(svg, px(1), top - 4, px(1), top + data.length * rowH, { 'class': 'lsa-axis' });
+    data.forEach(function (r, i) {
+      var yy = top + i * rowH + 10;
+      if (r.header) { artText(svg, 0, yy, r.header, { 'class': 'lsa-row-head' }); return; }
+      var c = r.res.cox;
+      artText(svg, r.all ? 0 : 10, yy, artFit(r.label, 36), { 'class': r.all ? 'lsa-row-head' : 'lsa-row' });
+      artText(svg, nCol, yy, fmt.int(r.res.n[0]) + ' / ' + fmt.int(r.res.n[1]), { 'class': 'lsa-row', 'text-anchor': 'end' });
+      artLine(svg, px(c.lo), yy - 3.5, px(c.hi), yy - 3.5, { stroke: '#3a3834', 'stroke-width': 1 });
+      if (r.all) svg.appendChild(s('path', { d: 'M' + px(c.hr) + ',' + (yy - 8) + 'l5,4.5l-5,4.5l-5,-4.5z', fill: '#1c1b18' }));
+      else { var sz = 2 + 4 * Math.sqrt((r.res.n[0] + r.res.n[1]) / maxN); svg.appendChild(s('rect', { x: px(c.hr) - sz / 2, y: yy - 3.5 - sz / 2, width: sz, height: sz, fill: armColor(armA) })); }
+      artText(svg, hrCol, yy, c.hr.toFixed(2) + ' (' + c.lo.toFixed(2) + '\u2013' + c.hi.toFixed(2) + ')', { 'class': 'lsa-row' });
+    });
+    var ay = top + data.length * rowH + 4;
+    artLine(svg, left, ay, left + plotW, ay, { 'class': 'lsa-axis' });
+    [0.1, 0.25, 0.5, 1, 2, 4, 10].filter(function (t) { return Math.log(t) >= L0 && Math.log(t) <= L1; }).forEach(function (t) {
+      artLine(svg, px(t), ay, px(t), ay + 3, { 'class': 'lsa-axis' });
+      artText(svg, px(t), ay + 12, String(t), { 'class': 'lsa-tick', 'text-anchor': 'middle' });
+    });
+    artText(svg, px(1) - 6, ay + 24, '\u2190 Favours ' + armName(armA), { 'class': 'lsa-tick', 'text-anchor': 'end' });
+    artText(svg, px(1) + 6, ay + 24, 'Favours ' + armName(armB) + ' \u2192', { 'class': 'lsa-tick' });
+    return svg;
+  }
+
+  // one panel of the journey: groups of dots (one per patient, or per few patients)
+  function artDots(groups, o) {
+    o = o || {};
+    var W = o.width || 300, H = o.height || 190, labelH = 30, gap = 12, k = Math.max(1, groups.length);
+    var nmax = Math.max.apply(null, groups.map(function (g) { return g.items.length; }).concat([1]));
+    var unit = nmax > 700 ? Math.ceil(nmax / 600) : 1;
+    var gw = (W - gap * (k - 1)) / k, gh = H - labelH - 4, pitch = 1.6;
+    for (var p = 12; p >= 1.6; p -= 0.1) { if (Math.floor(gw / p) * Math.floor(gh / p) >= Math.ceil(nmax / unit)) { pitch = p; break; } }
+    // no more height than the dots need (small studies)
+    var rowsUsed = Math.ceil(Math.ceil(nmax / unit) / Math.max(1, Math.floor(gw / pitch)));
+    H = Math.min(H, Math.ceil(labelH + 4 + rowsUsed * pitch + 4));
+    var svg = artSvg(W, H, o.label), r = Math.max(0.55, pitch * 0.39);
+    groups.forEach(function (g, gi) {
+      var x0 = gi * (gw + gap), cols = Math.max(1, Math.floor(gw / pitch));
+      var items = unit > 1 ? g.items.filter(function (q, i) { return i % unit === 0; }) : g.items;
+      var used = Math.min(cols, items.length), xoff = x0 + (gw - used * pitch) / 2;
+      items.forEach(function (it, i) {
+        var cx = xoff + (i % cols) * pitch + pitch / 2, cy = labelH + 4 + Math.floor(i / cols) * pitch + pitch / 2;
+        svg.appendChild(s('circle', { cx: cx.toFixed(1), cy: cy.toFixed(1), r: r.toFixed(2), fill: it.color, 'fill-opacity': it.alpha == null ? 1 : it.alpha }));
+      });
+      artText(svg, x0 + gw / 2, 11, artFit(g.label, Math.max(8, Math.floor(gw / 5.6))), { 'class': 'lsa-dot-label', 'text-anchor': 'middle', fill: g.color || null });
+      if (g.sub) artText(svg, x0 + gw / 2, 23, artFit(g.sub, Math.max(8, Math.floor(gw / 4.9))), { 'class': 'lsa-dot-sub', 'text-anchor': 'middle' });
+    });
+    svg.__unit = unit;
+    return svg;
+  }
+  function artKeyRow(items) {
+    return h('p', { 'class': 'lsa-keyrow' }, items.map(function (it) {
+      return h('span', null, h('i', { style: { background: it.color, opacity: it.alpha == null ? 1 : it.alpha } }), it.label);
+    }));
+  }
+
+  // the journey, step by step, as a multi-panel figure
+  function artJourney(itt) {
+    var m = mask(), panels = [], letters = 'abcdefgh';
+    var subgroupVars = arr(D.meta.subgroups).filter(function (c) { return D.vars[c] && D.vars[c].type === 'cat'; });
+    var who = subgroupVars[0] ? D.vars[subgroupVars[0]] : null, prim = D.tteBy[D.primaryTTE], rp = D.rspBy[D.primaryRSP];
+    var grad = [hexRgb('#0A84FF'), hexRgb('#5E5CE6'), hexRgb('#BF5AF2'), hexRgb('#FF375F')];
+    var gradAt = function (f) {
+      var q = clamp(f, 0, 0.9999) * (grad.length - 1), k = Math.floor(q), t = q - k, a = grad[k], c2 = grad[k + 1];
+      return 'rgb(' + [0, 1, 2].map(function (j) { return Math.round(a[j] + (c2[j] - a[j]) * t); }).join(',') + ')';
+    };
+    var byArm = function (include, grp, color, order, alpha) {
+      var groups = {}, list = [];
+      for (var i = 0; i < D.N; i++) {
+        if (!m[i] || !include(i)) continue;
+        var g = grp(i); if (g < 0) continue;
+        if (!groups[g]) { groups[g] = []; list.push(g); }
+        groups[g].push(i);
+      }
+      list.sort(function (a, b2) { return a - b2; });
+      return list.map(function (g) {
+        var ids = groups[g].slice().sort(function (a, b2) { return order(a) - order(b2) || a - b2; });
+        return { arm: g, ids: ids, label: armName(g), color: armColor(g), items: ids.map(function (i) { return { color: color(i), alpha: alpha ? alpha(i) : 1 }; }) };
+      });
+    };
+    var add = function (title, groups, caption, key) { panels.push({ title: title, groups: groups, caption: caption, key: key }); };
+    // a: everyone
+    var all = []; for (var i = 0; i < D.N; i++) if (m[i] && D.arm[i] >= 0) all.push(i);
+    add('Every dot is a patient', [{ label: fmt.int(all.length) + ' patients', color: null, items: all.map(function (i, j) { return { color: gradAt(j / Math.max(1, all.length - 1)) }; }) }],
+      'The ' + fmt.int(all.length) + ' patients' + (hasFilters() ? ' of the selection' : '') + ' of study ' + (D.meta.study_id || '') +
+      (D.nCountries ? ', from ' + plural(D.nCountries, 'country', 'countries') : '') + '. Colours are decoration only in this panel.');
+    // b: treatment groups
+    var g2 = byArm(function (i) { return true; }, function (i) { return D.arm[i]; }, function (i) { return armColor(D.arm[i]); }, function () { return 0; });
+    g2.forEach(function (g) { g.sub = plural(g.ids.length, 'patient'); });
+    add(D.plannedArms.length < 2 ? 'One treatment' : 'Assigned to ' + plural(g2.length, 'group'), g2,
+      D.plannedArms.length < 2 ? 'Every patient received ' + listText(g2.map(function (g) { return g.label; })) + '; there is no comparison group.' :
+        'Patients were assigned' + (D.profile && D.profile.allocation ? ' in a ' + D.profile.allocation + ' ratio' : '') + ' to ' +
+        listText(g2.map(function (g) { return g.label + ' (' + fmt.int(g.ids.length) + ')'; })) + '.');
+    // c: a characteristic, by group
+    if (who && D.plannedArms.length > 1) {
+      var g3 = byArm(function () { return true; }, function (i) { return D.arm[i]; },
+        function (i) { var x = who.values[i]; return x == null ? '#D2D0CA' : CAT_PALETTE[x % CAT_PALETTE.length]; },
+        function (i) { var x = who.values[i]; return x == null ? 999 : x; });
+      g3.forEach(function (g) {
+        var cnt = {}; g.ids.forEach(function (i) { var x = who.values[i]; if (x != null) cnt[x] = (cnt[x] || 0) + 1; });
+        var top = Object.keys(cnt).sort(function (a, b2) { return cnt[b2] - cnt[a]; })[0];
+        g.sub = top != null ? fmt.pct(cnt[top] / g.ids.length) + ' ' + who.display[top] : '';
+      });
+      add('Balanced by design', g3, 'Within each group, the mix of ' + lc(who.label) + ' is similar: randomisation makes the groups comparable.',
+        who.levels.map(function (l, k) { return { color: CAT_PALETTE[k % CAT_PALETTE.length], label: who.display[k] }; }));
+    }
+    // d: response
+    if (rp) {
+      var g4 = byArm(function (i) { return D.itt[i]; }, function (i) { return D.arm[i]; },
+        function (i) { var x = rp.values[i]; return x == null ? '#D2D0CA' : rp.colors[x]; },
+        function (i) { var x = rp.values[i]; return x == null ? 999 : x; });
+      g4.forEach(function (g) {
+        var n = 0, x = 0; g.ids.forEach(function (i) { var q = rp.values[i]; if (q != null) { n++; if (rp.isResp[q]) x++; } });
+        g.sub = n ? fmt.pct(x / n) + ' responded' : 'no data';
+      });
+      add('How patients responded', g4, (rp.journey || 'Green dots are patients whose disease shrank or disappeared') + ' (' + lc(rp.name) + ').',
+        rp.cats.map(function (c, k) { return { color: rp.colors[k], label: rp.display[k] }; }));
+    }
+    // e: events
+    if (prim) {
+      var g5 = byArm(function (i) { return D.itt[i] && prim.event[i] >= 0; }, function (i) { return D.arm[i]; }, function (i) { return armColor(D.arm[i]); },
+        function (i) { return prim.event[i] === 1 ? 1 : 0; }, function (i) { return prim.event[i] === 1 ? 0.2 : 1; });
+      g5.forEach(function (g) { var x = 0; g.ids.forEach(function (i) { if (prim.event[i] === 1) x++; }); g.sub = fmt.pct(x / Math.max(1, g.ids.length)) + ' ' + (prim.text.died.length > 18 ? 'had the event' : prim.text.died); });
+      add(prim.text.name, g5, 'Faded dots are patients who ' + prim.text.died + ' during the study; solid dots are ' + lc(prim.text.alive) + ' (or no longer followed).',
+        [{ color: '#6E6C66', label: prim.text.alive }, { color: '#6E6C66', alpha: 0.2, label: 'Had the event' }]);
+    }
+    // f: adverse events by severity
+    if (D.ae && D.ae.grade) {
+      var g6 = byArm(function (i) { return D.saf[i]; }, function (i) { return D.actarm[i]; },
+        function (i) { var g = D.ae.maxGrade[i]; return g ? GRADE_COLORS[Math.min(5, g)] : '#D2D0CA'; }, function (i) { return -D.ae.maxGrade[i]; });
+      g6.forEach(function (g) { var x = 0; g.ids.forEach(function (i) { if (D.ae.maxGrade[i] >= 3) x++; }); g.sub = fmt.pct(x / Math.max(1, g.ids.length)) + (D.ae.severity ? ' severe' : ' grade 3+'); });
+      add('Side effects, by severity', g6, 'Each dot is coloured by the most severe adverse event that patient had' + (D.ae.severity ? ', from mild to severe' : ', from grade 1 to grade 5 (fatal)') +
+        '; grey means none was reported. Safety population, by the treatment received.',
+        (D.ae.severity ? [0, 1, 2, 3] : [0, 1, 2, 3, 4, 5]).map(function (g) { return { color: g ? GRADE_COLORS[g] : '#D2D0CA', label: g ? gradeLabel(g) : 'None' }; }));
+    }
+    var unit = 1;
+    var wide = panels.some(function (p) { return p.groups.length > 3; });   // many groups: one panel per row
+    var grid = h('div', { 'class': 'lsa-panels' + (wide ? ' lsa-panels-wide' : '') }, panels.map(function (p, k) {
+      var svg = artDots(p.groups, { width: wide ? 640 : 300, height: wide ? 170 : 200, label: p.title });
+      unit = Math.max(unit, svg.__unit || 1);
+      return h('div', { 'class': 'lsa-panel' }, h('p', { 'class': 'lsa-panel-title' }, h('b', null, letters[k]), ' ', p.title), svg, p.key ? artKeyRow(p.key) : null);
+    }));
+    var legendTxt = panels.map(function (p, k) { return h('span', null, ' ', h('b', null, letters[k] + ','), ' ' + p.caption); });
+    return { el: grid, legend: legendTxt, unit: unit, n: panels.length };
+  }
+
+  // mean with 95% CI per visit, one panel per measurement
+  function artMeas(p, co, mode) {
+    var W = 200, H = 150, left = 34, right = 6, top = 8, bottom = 30;
+    var useChg = mode === 'chg' && p.chg.some(isNum), vals = useChg ? p.chg : p.aval, nv = p.visits.length;
+    var inc = {}; co.idx.forEach(function (i) { inc[i] = 1; });
+    var buckets = {}; co.arms.forEach(function (a) { buckets[a] = range(nv).map(function () { return []; }); });
+    for (var k = 0; k < p.subj.length; k++) {
+      var i = p.subj[k], v = vals[k], vi = p.visit[k];
+      if (!inc[i] || !isNum(v) || vi == null) continue;
+      if (useChg && p.base != null && vi < p.base) continue;
+      buckets[co.group[i]][vi].push(v);
+    }
+    var series = co.arms.map(function (a) {
+      return { arm: a, pts: buckets[a].map(function (l, vi) { if (l.length < 2) return null; var sm = summary(l); return { v: vi, m: sm.mean, lo: sm.lo, hi: sm.hi }; }).filter(Boolean) };
+    });
+    var used = {}; series.forEach(function (se) { se.pts.forEach(function (q) { used[q.v] = 1; }); });
+    var vis = Object.keys(used).map(Number).sort(function (a, b2) { return a - b2; });
+    var svg = artSvg(W, H, p.label);
+    if (!vis.length) return svg;
+    var lo = Infinity, hi = -Infinity;
+    series.forEach(function (se) { se.pts.forEach(function (q) { lo = Math.min(lo, q.lo); hi = Math.max(hi, q.hi); }); });
+    if (useChg) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    if (!(hi > lo)) { hi = lo + 1; }
+    var tk = ticks(lo, hi, 4), y = linear(Math.min(lo, tk[0]), Math.max(hi, tk[tk.length - 1]), H - bottom, top);
+    var x = function (vi) { var j = vis.indexOf(vi); return vis.length < 2 ? (left + W - right) / 2 : left + 6 + j / (vis.length - 1) * (W - right - left - 12); };
+    var tf = tickFmt(tk);
+    tk.forEach(function (t) { artLine(svg, left, y(t), W - right, y(t), { 'class': t === 0 && useChg ? 'lsa-axis' : 'lsa-grid' }); artText(svg, left - 4, y(t) + 3, tf(t), { 'class': 'lsa-tick', 'text-anchor': 'end' }); });
+    // visit labels that do not collide: the first, the last and evenly spaced ones in between
+    var lastX = -1e9, lab = [];
+    vis.forEach(function (vi, j) { lab.push({ vi: vi, j: j, x: x(vi), t: artFit(p.visitLabels[vi], 10) }); });
+    var keep = lab.filter(function (q, j) { return j === 0 || j === lab.length - 1; });
+    var minGap = 40, nMid = Math.max(0, Math.floor((W - left - right) / minGap) - 2), stepJ = Math.max(1, Math.ceil((lab.length - 1) / (nMid + 1)));
+    for (var jj = stepJ; jj < lab.length - 1; jj += stepJ) if (lab[lab.length - 1].x - lab[jj].x >= minGap) keep.push(lab[jj]);
+    keep.sort(function (a, b2) { return a.x - b2.x; }).forEach(function (q, j, all) {
+      if (q.x - lastX < minGap && j !== all.length - 1) return;
+      lastX = q.x;
+      artText(svg, q.x, H - bottom + 11, q.t, { 'class': 'lsa-tick', 'text-anchor': j === 0 && q.x - left < 20 ? 'start' : j === all.length - 1 ? 'end' : 'middle' });
+    });
+    var many = vis.length > 8;
+    series.forEach(function (se) {
+      var col = armColor(se.arm);
+      if (se.pts.length > 1) {   // 95% CI as a band, the mean as a line
+        svg.appendChild(s('path', { d: se.pts.map(function (q, j) { return (j ? 'L' : 'M') + x(q.v).toFixed(1) + ',' + y(q.hi).toFixed(1); }).join('') +
+          se.pts.slice().reverse().map(function (q) { return 'L' + x(q.v).toFixed(1) + ',' + y(q.lo).toFixed(1); }).join('') + 'Z', fill: col, 'fill-opacity': 0.13, stroke: 'none' }));
+        svg.appendChild(s('path', { d: se.pts.map(function (q, j) { return (j ? 'L' : 'M') + x(q.v).toFixed(1) + ',' + y(q.m).toFixed(1); }).join(''), fill: 'none', stroke: col, 'stroke-width': 1.1, 'stroke-linejoin': 'round' }));
+      }
+      se.pts.forEach(function (q) {
+        if (se.pts.length < 2) artLine(svg, x(q.v), y(q.lo), x(q.v), y(q.hi), { stroke: col, 'stroke-width': 0.8 });
+        if (!many) svg.appendChild(s('circle', { cx: x(q.v).toFixed(1), cy: y(q.m).toFixed(1), r: 1.6, fill: col }));
+      });
+    });
+    artText(svg, left, H - 4, (useChg ? 'Change from baseline' : 'Mean') + (p.unit ? ', ' + p.unit : ''), { 'class': 'lsa-axis-title' });
+    return svg;
+  }
+
+  // most common adverse events: share per group and the difference between the two compared
+  function artAE(saf, focus, ref) {
+    var A = D.ae, nT = A.terms.length, ns = saf.arms.map(function (a) { return saf.byArm[a].length; });
+    var cnt = saf.arms.map(function () { return new Int32Array(nT); });
+    saf.arms.forEach(function (a, ai) {
+      saf.byArm[a].forEach(function (i) { var seen = {}; A.bySubj[i].forEach(function (k) { if (!seen[A.term[k]]) { seen[A.term[k]] = 1; cnt[ai][A.term[k]]++; } }); });
+    });
+    var rows = [];
+    for (var t = 0; t < nT; t++) {
+      var tot = sum(cnt.map(function (x) { return x[t]; })); if (tot) rows.push({ t: t, tot: tot });
+    }
+    rows.sort(function (a, b2) { return b2.tot - a.tot; });
+    rows = rows.slice(0, 15);
+    var fi = saf.arms.indexOf(focus), ri = saf.arms.indexOf(ref), two = fi >= 0 && ri >= 0 && fi !== ri;
+    var rowH = 15, top = 30, W = 640, left = 190, pw = two ? 220 : 400, dl = left + pw + 40, dw = W - dl - 10, H = top + rows.length * rowH + 36;
+    var svg = artSvg(W, H, 'Most common adverse events');
+    var maxP = Math.max.apply(null, rows.map(function (r) { return Math.max.apply(null, cnt.map(function (c, ai) { return ns[ai] ? c[r.t] / ns[ai] : 0; })); }).concat([0.05]));
+    var xs = linear(0, niceMax(maxP, 4), left, left + pw), ptk = ticks(0, niceMax(maxP, 4), 4);
+    artText(svg, 0, 12, 'Adverse event', { 'class': 'lsa-col-head' });
+    artText(svg, left, 12, 'Patients with the event, %', { 'class': 'lsa-col-head' });
+    var diffs = two ? rows.map(function (r) { return newcombe(cnt[fi][r.t], ns[fi], cnt[ri][r.t], ns[ri]); }) : [];
+    var dmax = two ? Math.max.apply(null, diffs.map(function (d) { return d ? Math.max(Math.abs(d.lo), Math.abs(d.hi)) : 0; }).concat([0.05])) : 0;
+    var dtk = two ? ticks(-niceMax(dmax, 2), niceMax(dmax, 2), 4) : [];
+    var xd = two ? linear(dtk[0], dtk[dtk.length - 1], dl, dl + dw) : null;
+    if (two) artText(svg, dl, 12, 'Difference (95% CI), % points', { 'class': 'lsa-col-head' });
+    if (two) artText(svg, dl, 23, armName(focus) + ' \u2212 ' + armName(ref), { 'class': 'lsa-tick' });
+    rows.forEach(function (r, i) {
+      var yy = top + i * rowH + 8;
+      if (i % 2 === 0) svg.appendChild(s('rect', { x: 0, y: yy - 9, width: W, height: rowH, fill: 'rgba(45,40,28,.035)' }));
+      artText(svg, 0, yy + 3, artFit(A.terms[r.t], 34), { 'class': 'lsa-row' });
+      artLine(svg, left, yy, left + pw, yy, { 'class': 'lsa-grid' });
+      saf.arms.forEach(function (a, ai) {
+        var pv = ns[ai] ? cnt[ai][r.t] / ns[ai] : 0;
+        svg.appendChild(s('circle', { cx: xs(pv).toFixed(1), cy: yy, r: 3, fill: armColor(a), 'fill-opacity': 0.9 }));
+      });
+      if (two && diffs[i]) {
+        var d = diffs[i];
+        artLine(svg, xd(d.lo), yy, xd(d.hi), yy, { stroke: '#3a3834', 'stroke-width': 0.9 });
+        svg.appendChild(s('circle', { cx: xd(d.d).toFixed(1), cy: yy, r: 2.4, fill: d.lo > 0 ? '#C8372D' : d.hi < 0 ? '#1F8A4C' : '#3a3834' }));
+      }
+    });
+    var ay = top + rows.length * rowH + 2;
+    artLine(svg, left, ay, left + pw, ay, { 'class': 'lsa-axis' });
+    ptk.forEach(function (t) { artText(svg, xs(t), ay + 12, Math.round(100 * t), { 'class': 'lsa-tick', 'text-anchor': 'middle' }); });
+    if (two) {
+      artLine(svg, xd(0), top - 4, xd(0), ay, { 'class': 'lsa-axis' });
+      artLine(svg, dl, ay, dl + dw, ay, { 'class': 'lsa-axis' });
+      dtk.forEach(function (t) { artText(svg, xd(t), ay + 12, (t > 0 ? '+' : '') + Math.round(100 * t), { 'class': 'lsa-tick', 'text-anchor': 'middle' }); });
+    }
+    return { svg: svg, rows: rows, cnt: cnt, ns: ns };
+  }
+
+  // patient flow, CONSORT-style: included -> assigned -> treated -> status (and reasons)
+  function artFlow(itt, status) {
+    var reason = D.role('reason'), k = itt.arms.length, W = 640, gap = 14, bw = (W - gap * (k - 1)) / k;
+    var boxes = itt.arms.map(function (a) {
+      var ids = itt.byArm[a], treated = ids.filter(function (i) { return D.saf[i]; }).length, st = {}, rs = {};
+      ids.forEach(function (i) {
+        var v = status.values[i]; st[v == null ? -1 : v] = (st[v == null ? -1 : v] || 0) + 1;
+        if (v != null && /DISCONT/i.test(status.levels[v]) && reason && reason.values[i] != null) rs[reason.values[i]] = (rs[reason.values[i]] || 0) + 1;
+      });
+      var narrow = bw < 170;
+      var lines = [{ t: armName(a), cls: 'lsa-flow-arm', color: armColor(a) }, { t: 'Assigned, n = ' + fmt.int(ids.length) }, { t: (narrow ? 'Treated' : 'Received treatment') + ', n = ' + fmt.int(treated) }];
+      Object.keys(st).sort(function (x, y) { return x - y; }).forEach(function (v) {
+        lines.push({ t: (v >= 0 ? status.display[v] : 'Status unknown') + ', n = ' + fmt.int(st[v]) + (narrow ? '' : ' (' + fmt.pct(st[v] / Math.max(1, ids.length)) + ')'), cls: 'lsa-flow-st' });
+        if (v >= 0 && /DISCONT/i.test(status.levels[v])) {
+          var keys = Object.keys(rs).sort(function (x, y) { return rs[y] - rs[x]; });
+          keys.slice(0, 5).forEach(function (r) { lines.push({ t: artFit(reason.display[r], Math.floor(bw / 5.2) - 6) + ', n = ' + fmt.int(rs[r]), cls: 'lsa-flow-r' }); });
+          if (keys.length > 5) lines.push({ t: 'Other reasons, n = ' + fmt.int(sum(keys.slice(5).map(function (r) { return rs[r]; }))), cls: 'lsa-flow-r' });
+        }
+      });
+      return lines;
+    });
+    var maxL = Math.max.apply(null, boxes.map(function (b2) { return b2.length; })), lh = 12.5, top = 58, bh = 14 + maxL * lh, H = top + bh + 4;
+    var svg = artSvg(W, H, 'Patient flow');
+    var tw = 260;
+    svg.appendChild(s('rect', { x: (W - tw) / 2, y: 2, width: tw, height: 26, rx: 2, 'class': 'lsa-box' }));
+    artText(svg, W / 2, 19, fmt.int(itt.n) + ' patients included' + (hasFilters() ? ' (selection)' : ''), { 'class': 'lsa-flow-top', 'text-anchor': 'middle' });
+    artLine(svg, W / 2, 28, W / 2, 42, { 'class': 'lsa-axis' });
+    if (k > 1) artLine(svg, bw / 2, 42, W - bw / 2, 42, { 'class': 'lsa-axis' });
+    boxes.forEach(function (lines, j) {
+      var x0 = j * (bw + gap);
+      artLine(svg, x0 + bw / 2, 42, x0 + bw / 2, top, { 'class': 'lsa-axis' });
+      svg.appendChild(s('rect', { x: x0, y: top, width: bw, height: bh, rx: 2, 'class': 'lsa-box' }));
+      lines.forEach(function (l, li) {
+        var ind = l.cls === 'lsa-flow-r' ? 18 : 8, chars = Math.floor((bw - ind - 4) / (l.cls === 'lsa-flow-r' ? 3.6 : 3.9));
+        artText(svg, x0 + ind, top + 15 + li * lh, artFit(l.t, chars), { 'class': l.cls || 'lsa-flow-line', fill: l.color || null });
+      });
+    });
+    return svg;
+  }
+
+  function buildArticle() {
+    var m = D.meta, itt = cohort('itt'), saf = cohort('saf'), figN = 0, tabN = 0;
+    var nFig = function () { return ++figN; }, nTab = function () { return ++tabN; };
+    var ref = state.ref, arms2 = itt.arms.length > 1 && itt.arms.indexOf(ref) >= 0;
+    var focus = arms2 ? (itt.arms.indexOf(state.focus) >= 0 && state.focus !== ref ? state.focus : itt.arms.filter(function (a) { return a !== ref; })[0]) : itt.arms[0];
+    var others = arms2 ? itt.arms.filter(function (a) { return a !== ref; }) : [];
+    var prim = D.tteBy[D.primaryTTE], rp = D.rspBy[D.primaryRSP];
+    var ageV = D.role('age'), sexV = D.role('sex'), status = D.role('status');
+    var mk = mask(), nSel = nFiltered();
+    var ages = ageV ? ageV.values.filter(function (v, i) { return mk[i] && v != null; }) : [], sm = summary(ages);
+    var fem = sexV ? sexV.levels.indexOf('F') : -1, nf = 0;
+    if (fem >= 0) for (var i = 0; i < D.N; i++) if (mk[i] && sexV.values[i] === fem) nf++;
+    var title = artTitle(), date = new Date();
+    var dateTxt = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+
+    // key results, shared by the key points, the abstract and the text
+    var km = prim ? tteByArm(prim.code, itt) : [];
+    var kmOf = function (a) { return km.filter(function (q) { return q.arm === a; })[0]; };
+    var cmp = prim && arms2 ? compareTTE(prim.code, itt, focus, ref) : null;
+    var vd = cmp ? verdict(cmp, prim.text) : null;
+    var rs = rp ? rspByArm(rp.code, itt) : [], rsOf = function (a) { return rs.filter(function (q) { return q.arm === a; })[0]; };
+    var cats = D.ae ? aeCategories() : [];
+    var aeMain = D.ae ? (cats.filter(function (c) { return c.key === 'ser'; })[0] || cats.filter(function (c) { return c.key === 'g3'; })[0] || cats[0]) : null;
+    var aeRates = aeMain ? saf.arms.map(function (a) { return { arm: a, ci: aeRate(saf, a, aeMain.pred) }; }) : [];
+    var hrTxt = function (c) { return c ? 'HR ' + c.hr.toFixed(2) + ' (95% CI ' + c.lo.toFixed(2) + '\u2013' + c.hi.toFixed(2) + ')' : 'too few events for a hazard ratio'; };
+    var medTxt = function (a) { var q = kmOf(a); return q && q.fit.median != null ? fmt.num(q.fit.median) + ' months' : 'not reached'; };
+
+    var art = h('article', { 'class': 'lsa', lang: 'en' });
+    // ---- front page --------------------------------------------------------------------------
+    art.appendChild(h('header', { 'class': 'lsa-masthead' },
+      h('span', null, 'Lumen \u00b7 Clinical study story'),
+      h('span', null, [D.profile ? 'Fictitious study' : m.is_synthetic ? 'Synthetic data' : 'Study data', m.study_id ? 'Study ' + m.study_id : null, dateTxt].filter(Boolean).join(' \u00b7 '))));
+    art.appendChild(h('p', { 'class': 'lsa-type' }, D.plannedArms.length > 1 ? 'Original investigation \u00b7 Comparative study' : 'Original investigation \u00b7 Single-group study'));
+    art.appendChild(h('h1', { 'class': 'lsa-title' }, title));
+    var deck = [];
+    if (vd && prim) deck.push('In ' + plural(itt.n, 'patient') + ' assigned to ' + listText(itt.arms.map(armName)) + ', ' + lc(prim.text.name) + ' with ' + armName(focus) +
+      ' versus ' + armName(ref) + ': ' + lc(vd.head) + ' (' + hrTxt(cmp.cox) + ').');
+    else if (prim && km.length) deck.push('In ' + plural(itt.n, 'patient') + ', median ' + lc(prim.text.name) + ' was ' + medTxt(km[0].arm) + '.');
+    else deck.push(plural(itt.n, 'patient') + ' in ' + plural(itt.arms.length, 'treatment group') + '.');
+    if (rp && rs.length && arms2 && rsOf(focus) && rsOf(ref)) deck.push(rp.responded ? fmt.pct(rsOf(focus).ci.p) + ' of patients on ' + armName(focus) + ' and ' + fmt.pct(rsOf(ref).ci.p) + ' on ' + armName(ref) + ' ' + rp.responded + '.' :
+      fmt.pct(rsOf(focus).ci.p) + ' of patients responded on ' + armName(focus) + ' and ' + fmt.pct(rsOf(ref).ci.p) + ' on ' + armName(ref) + '.');
+    art.appendChild(h('p', { 'class': 'lsa-deck' }, deck.join(' ')));
+    var src = m.source === 'files' ? 'ADaM datasets' + (m.data_dir ? ' (' + m.data_dir + ')' : '') : m.source === 'simulated' ? 'patients simulated in the browser' :
+      m.source === 'parquet' ? 'ADaM datasets (parquet)' : m.source === 'bundled' || m.source === 'synthetic' ? 'synthetic ADaM datasets (random.cdisc.data)' : 'ADaM datasets';
+    art.appendChild(h('p', { 'class': 'lsa-byline' }, [
+      'Data: ' + src, 'Intent-to-treat population, n = ' + fmt.int(itt.n), D.ae ? 'Safety population, n = ' + fmt.int(saf.n) : null,
+      hasFilters() ? 'Selection: ' + filterSummary().join('; ') : null, 'Generated ' + dateTxt + (m.version ? ' with lumen ' + m.version : '')].filter(Boolean).join('  \u00b7  ')));
+
+    // key points + abstract
+    var kp = h('aside', { 'class': 'lsa-keypoints' }, h('h3', null, 'Key points'));
+    var question = prim ? (arms2 ? 'Did ' + armName(focus) + ' change ' + lc(prim.text.name) + ' compared with ' + armName(ref) + '?' : 'What was ' + lc(prim.text.name) + ' on ' + listText(itt.arms.map(armName)) + '?') :
+      rp ? (arms2 ? 'Did more patients respond to ' + armName(focus) + ' than to ' + armName(ref) + '?' : 'How many patients responded to ' + listText(itt.arms.map(armName)) + '?') :
+      'What happened to the patients of study ' + (m.study_id || '') + '?';
+    var findings = [];
+    findings.push('In this study of ' + plural(itt.n, 'patient') + (D.nCountries ? ' from ' + plural(D.nCountries, 'country', 'countries') : '') + ',');
+    if (prim && cmp) findings.push(lc(prim.text.name) + ' showed ' + lc(vd.head) + ' (' + hrTxt(cmp.cox) + '); median ' + medTxt(focus) + ' vs ' + medTxt(ref) + '.');
+    else if (prim && km.length) findings.push('median ' + lc(prim.text.name) + ' was ' + listText(km.map(function (q) { return medTxt(q.arm) + ' on ' + armName(q.arm); })) + '.');
+    if (rp && rs.length) findings.push('Response (' + lc(rp.name) + '): ' + listText(rs.map(function (q) { return armName(q.arm) + ' ' + fmt.pct(q.ci.p); })) + '.');
+    if (aeMain && aeRates.length) findings.push(aeMain.label + ' adverse events: ' + listText(aeRates.map(function (q) { return armName(q.arm) + ' ' + fmt.pct(q.ci.p); })) + '.');
+    var meaning = vd ? (vd.tone === 'good' ? armName(focus) + ' was associated with a lower risk of ' + prim.text.event + ' than ' + armName(ref) + '; the confidence interval excludes no difference.' :
+      vd.tone === 'bad' ? armName(focus) + ' was associated with a higher risk of ' + prim.text.event + ' than ' + armName(ref) + '.' :
+      'The study could not show a difference in ' + lc(prim.text.name) + ' between ' + armName(focus) + ' and ' + armName(ref) + '; the confidence interval includes no difference.') :
+      'A descriptive summary of the study data.';
+    [['Question', question], ['Findings', findings.join(' ')], ['Meaning', meaning + ' These summaries are computed from the study data and do not replace the statistical analysis plan or the clinical study report.']]
+      .forEach(function (x) { kp.appendChild(h('p', null, h('b', null, x[0] + ' '), x[1])); });
+    var abs = h('section', { 'class': 'lsa-abstract' }, h('h3', null, 'Abstract'));
+    var para = function (head, txt) { if (txt) abs.appendChild(h('p', null, h('b', null, head + ' '), txt)); };
+    para('Design, setting, and participants', (D.profile && D.profile.design ? D.profile.design + '. ' : '') + plural(itt.n, 'patient') + ' were included' +
+      (D.nCountries ? ' from ' + plural(D.nCountries, 'country', 'countries') : '') + (sm.n ? '; median age ' + fmt.num(sm.median, 0) + ' years (IQR ' + fmt.num(sm.q1, 0) + '\u2013' + fmt.num(sm.q3, 0) + ')' : '') +
+      (fem >= 0 && nSel ? '; ' + fmt.pct(nf / nSel) + ' were women' : '') + '.');
+    para('Interventions', D.plannedArms.length > 1 ? 'Patients were assigned to ' + listText(itt.arms.map(function (a) { return D.arms[a].label + ' (n = ' + fmt.int(itt.byArm[a].length) + ')'; })) + '.' :
+      'All patients received ' + listText(itt.arms.map(function (a) { return D.arms[a].label; })) + '.');
+    var outs = [];
+    if (prim) outs.push('The primary outcome was ' + lc(prim.text.name) + (D.tte.length > 1 ? '; other time-to-event outcomes were ' + listText(D.tte.filter(function (p) { return p !== prim; }).map(function (p) { return lc(p.text.name); })) : '') + '.');
+    if (rp) outs.push('Response: ' + lc(rp.name) + '.');
+    if (D.ae) outs.push('Safety: adverse events' + (D.ae.grade ? ' by ' + (D.ae.severity ? 'severity' : 'grade') : '') + ', serious and treatment-related events.');
+    if (D.meas.length) outs.push('Laboratory and vital-sign measurements over time.');
+    para('Main outcomes and measures', outs.join(' '));
+    var res = [];
+    if (prim && km.length) res.push(prim.text.name + ': median ' + listText(km.map(function (q) { return medTxt(q.arm) + ' (' + armName(q.arm) + ')'; })) +
+      (cmp ? '; ' + hrTxt(cmp.cox) + (cmp.lr ? ', log-rank ' + fmt.p(cmp.lr.p) : '') : '') + '.');
+    if (rp && rs.length) res.push(rp.name + ': ' + listText(rs.map(function (q) { return fmt.pct(q.ci.p, 1) + ' (95% CI ' + artCI(q.ci.lo, q.ci.hi, 1, true) + ') on ' + armName(q.arm); })) + '.');
+    if (D.ae) {
+      var anyR = saf.arms.map(function (a) { return aeRate(saf, a, function () { return true; }); });
+      res.push('Adverse events were reported by ' + listText(saf.arms.map(function (a, k) { return fmt.pct(anyR[k].p) + ' (' + armName(a) + ')'; })) + ' of patients' +
+        (aeMain && aeMain.key !== 'any' ? '; ' + lc(aeMain.label) + ' events by ' + listText(aeRates.map(function (q) { return fmt.pct(q.ci.p) + ' (' + armName(q.arm) + ')'; })) : '') + '.');
+    }
+    para('Results', res.join(' '));
+    para('Conclusions and relevance', meaning);
+    art.appendChild(h('div', { 'class': 'lsa-front' }, kp, abs));
+
+    // ---- body --------------------------------------------------------------------------------
+    var secNo = 0;
+    var sect = function (name) { var el = h('section', { 'class': 'lsa-sec' }, h('h2', { 'class': 'lsa-h' }, h('span', null, String(++secNo)), name)); art.appendChild(el); return el; };
+    // running text in two columns, or one (narrower) when it is short
+    var text = function (sec, paras) {
+      paras = paras.filter(Boolean);
+      var len = sum(paras.map(function (p) { return artPlain(p).length; }));
+      sec.appendChild(h('div', { 'class': len < 900 ? 'lsa-cols lsa-cols-1' : 'lsa-cols' }, paras.map(function (p) { return h('p', { html: p }); })));
+    };
+
+    // 1. Participants
+    var s1 = sect('Participants');
+    var tBase = nTab(), fFlow = status ? nFig() : null;
+    var flowTxt = '';
+    if (status) {
+      var disc = 0; itt.idx.forEach(function (i) { var v = status.values[i]; if (v != null && /DISCONT/i.test(status.levels[v])) disc++; });
+      flowTxt = disc ? ' ' + fmt.pct(disc / Math.max(1, itt.n)) + ' of patients left the study early (Figure ' + fFlow + ').' : ' Figure ' + fFlow + ' shows where patients are now.';
+    }
+    text(s1, [
+      'A total of ' + plural(itt.n, 'patient') + ' were included' + (D.nCountries ? ' from ' + plural(D.nCountries, 'country', 'countries') : '') +
+        (sm.n ? '. Their median age was ' + fmt.num(sm.median, 0) + ' years (interquartile range ' + fmt.num(sm.q1, 0) + '\u2013' + fmt.num(sm.q3, 0) + '; range ' + fmt.num(sm.min, 0) + '\u2013' + fmt.num(sm.max, 0) + ')' : '') +
+        (fem >= 0 && nSel ? ' and ' + fmt.pct(nf / nSel) + ' were women' : '') + '.' +
+        (D.plannedArms.length > 1 ? ' Patients were assigned to ' + listText(itt.arms.map(function (a) { return armName(a) + ' (n = ' + fmt.int(itt.byArm[a].length) + ')'; })) + '.' : '') +
+        ' Baseline characteristics are shown in Table ' + tBase + '.' + flowTxt
+    ]);
+    // Table 1
+    var tvars = [], seen = {};
+    var pushVar = function (code) { if (code && D.vars[code] && !seen[code]) { seen[code] = 1; tvars.push(D.vars[code]); } };
+    ['age', 'sex', 'agegr', 'race'].forEach(function (r) { pushVar(D.roles[r]); });
+    pushVar('ETHNIC');
+    ['region', 'country'].forEach(function (r) { pushVar(D.roles[r]); });
+    arr(D.meta.subgroups).concat(arr(D.meta.filters)).forEach(pushVar);
+    var skip = [D.roles.status, D.roles.reason, D.roles.death];
+    tvars = tvars.filter(function (v) { return skip.indexOf(v.code) < 0 && (v.type === 'num' || (v.levels && v.levels.length <= 40)); });
+    var cols = itt.arms.map(function (a) { return itt.byArm[a]; }).concat(itt.arms.length > 1 ? [itt.idx] : []);
+    var head = ['Characteristic'].concat(itt.arms.map(function (a) { return artHeadN(armName(a), itt.byArm[a].length); }), itt.arms.length > 1 ? [artHeadN('Total', itt.n)] : []);
+    var rows = [];
+    tvars.forEach(function (v) {
+      if (v.type === 'num') {
+        var whole = v.values.every(function (x) { return x == null || Math.round(x) === x; });
+        var f1 = function (x) { return whole ? fmt.num(x, 0) : fmt.sig(x); };
+        rows.push({ label: v.label + ', median (IQR)', cells: cols.map(function (ids) {
+          var q = summary(ids.map(function (i) { return v.values[i]; })); return q.n ? f1(q.median) + ' (' + f1(q.q1) + '\u2013' + f1(q.q3) + ')' : '\u2013'; }) });
+        return;
+      }
+      var counts = cols.map(function (ids) { var c = new Array(v.levels.length).fill(0), n = 0; ids.forEach(function (i) { var x = v.values[i]; if (x != null) { c[x]++; n++; } }); return { c: c, n: n }; });
+      var order = v.levels.map(function (l, k) { return k; }).filter(function (k) { return counts[counts.length - 1].c[k] > 0; });
+      if (v.code === D.roles.country && order.length > 10) order.sort(function (a, b2) { return counts[counts.length - 1].c[b2] - counts[counts.length - 1].c[a]; });
+      rows.push({ group: v.label + ', No. (%)' });
+      var shown = order.slice(0, v.code === D.roles.country ? 10 : 40);
+      shown.forEach(function (k) { rows.push({ label: v.display[k], indent: true, cells: counts.map(function (q) { return artPct(q.c[k], q.n); }) }); });
+      if (order.length > shown.length) rows.push({ label: 'Other (' + (order.length - shown.length) + ' countries)', indent: true, cells: counts.map(function (q) {
+        var x = sum(order.slice(shown.length).map(function (k) { return q.c[k]; })); return artPct(x, q.n); }) });
+    });
+    s1.appendChild(artTable(tBase, 'Baseline characteristics of the patients (intent-to-treat population)', head, rows,
+      ['Percentages are of patients with a known value. IQR: interquartile range.']));
+    if (status) s1.appendChild(artFigure(fFlow, 'Patient flow.', 'Patients included, assigned and treated in each group, their status in the study and, for those who left early, the reasons.', artFlow(itt, status), { cls: 'lsa-fig-flow' }));
+
+    // 2. The journey
+    var s2 = sect('The patient journey');
+    var fJ = nFig(), jr = artJourney(itt);
+    text(s2, ['The story on screen follows the patients step by step: every dot is one patient, re-arranged by treatment group and coloured by what happened to them. Figure ' + fJ +
+      ' shows the ' + jr.n + ' steps side by side' + (jr.unit > 1 ? ' (each dot stands for ' + jr.unit + ' patients)' : '') + '.']);
+    s2.appendChild(artFigure(fJ, 'The patient journey.', jr.legend, jr.el, { cls: 'lsa-fig-journey lsa-fig-split' }));
+
+    // 3. Efficacy
+    if (D.tte.length || D.rsp.length) {
+      var s3 = sect('Efficacy');
+      var fKM = prim ? nFig() : null, tTTE = D.tte.length ? nTab() : null;
+      var fFor = prim && arms2 ? nFig() : null, tRsp = rp ? nTab() : null;
+      var ptxt = [];
+      if (prim && km.length) {
+        var evs = km.map(function (q) { return armName(q.arm) + ' ' + fmt.int(q.fit.events) + '/' + fmt.int(q.fit.n); });
+        ptxt.push('For ' + lc(prim.text.name) + ', events (' + prim.text.event + ') occurred in ' + listText(evs) + ' patients. Median ' + lc(prim.text.short) + ' was ' +
+          listText(km.map(function (q) { return medTxt(q.arm) + ' with ' + armName(q.arm); })) + (cmp ? '; the hazard ratio for ' + armName(focus) + ' versus ' + armName(ref) + ' was ' +
+          (cmp.cox ? cmp.cox.hr.toFixed(2) + ' (95% CI ' + cmp.cox.lo.toFixed(2) + '\u2013' + cmp.cox.hi.toFixed(2) + ')' : 'not estimable') + (cmp.lr ? ', log-rank ' + fmt.p(cmp.lr.p) : '') : '') +
+          ' (Figure ' + fKM + ', Table ' + tTTE + ').');
+      }
+      if (fFor) ptxt.push('Figure ' + fFor + ' shows the hazard ratio in subgroups of patients; subgroups are small, so their intervals are wide and consistency matters more than single results.');
+      if (rp && rs.length) ptxt.push('Response (' + lc(rp.name) + ', Table ' + tRsp + '): ' + listText(rs.map(function (q) { return fmt.pct(q.ci.p) + ' of ' + armName(q.arm); })) +
+        ' responded' + (arms2 && rsOf(focus) && rsOf(ref) && rsOf(focus).n && rsOf(ref).n ? (function () {
+          var d = newcombe(rsOf(focus).x, rsOf(focus).n, rsOf(ref).x, rsOf(ref).n);
+          return ', a difference of ' + fmt.pp(d.d) + ' percentage points (95% CI ' + fmt.pp(d.lo) + ' to ' + fmt.pp(d.hi) + ')';
+        })() : '') + '.');
+      text(s3, ptxt);
+      if (prim) {
+        var more = D.tte.filter(function (p) { return p !== prim; }).slice(0, 4);
+        var kmBox = h('div', { 'class': 'lsa-km' }, more.length ? h('p', { 'class': 'lsa-panel-title' }, h('b', null, 'a'), ' ', prim.text.name) : null, artKM(km, { label: prim.text.name, yLabel: prim.text.alive + ', %',
+          note: cmp && cmp.cox ? armName(focus) + ' vs ' + armName(ref) + ': ' + hrTxt(cmp.cox) + (cmp.lr ? '; log-rank ' + fmt.p(cmp.lr.p) : '') : null }));
+        if (more.length) kmBox.appendChild(h('div', { 'class': 'lsa-km-more' }, more.map(function (p, k) {
+          return h('div', null, h('p', { 'class': 'lsa-panel-title' }, h('b', null, 'bcde'[k]), ' ', p.text.name), artKM(tteByArm(p.code, itt), { small: true, width: 310, label: p.text.name, yLabel: artFit(p.text.alive, 26) + ', %' }));
+        })));
+        s3.appendChild(artFigure(fKM, (more.length ? 'a, ' : '') + prim.text.name + (more.length ? '; ' + more.map(function (p, k) { return 'bcde'[k] + ', ' + lc(p.text.name); }).join('; ') : '') + '.',
+          'Kaplan\u2013Meier estimates, intent-to-treat population; tick marks are censored patients. Numbers at risk under each panel.', kmBox, { cls: 'lsa-fig-km' + (more.length ? ' lsa-fig-split' : '') }));
+      }
+      if (D.tte.length) {
+        var trows = [], thead = ['Endpoint and group', 'Patients', 'Events', 'Median (95% CI), mo', arms2 ? 'HR vs ' + armName(ref) + ' (95% CI)' : '', arms2 ? 'P value' : ''].filter(function (x, j) { return j < 4 || arms2; });
+        D.tte.forEach(function (p) {
+          trows.push({ group: p.text.name });
+          tteByArm(p.code, itt).forEach(function (q) {
+            var c = arms2 && q.arm !== ref ? compareTTE(p.code, itt, q.arm, ref) : null;
+            var cells = [fmt.int(q.fit.n), fmt.int(q.fit.events) + ' (' + fmt.pct(q.fit.events / Math.max(1, q.fit.n), 1).replace('%', '') + ')', artMed(q.fit)];
+            if (arms2) cells.push(q.arm === ref ? '1 [reference]' : c && c.cox ? c.cox.hr.toFixed(2) + ' (' + c.cox.lo.toFixed(2) + '\u2013' + c.cox.hi.toFixed(2) + ')' : '\u2013',
+              q.arm === ref ? '' : c && c.lr ? artP(c.lr.p) : '\u2013');
+            trows.push({ label: armName(q.arm), indent: true, cells: cells });
+          });
+        });
+        s3.appendChild(artTable(tTTE, 'Time-to-event outcomes (intent-to-treat population)', thead, trows,
+          ['Events: No. (%). Medians from Kaplan\u2013Meier estimates (NR: not reached). Hazard ratios from an unstratified Cox model (Efron ties); P values from the log-rank test.']));
+      }
+      if (fFor) {
+        var frows = [{ label: 'All patients', res: compareTTE(prim.code, itt, focus, ref), all: true }];
+        arr(D.meta.subgroups).forEach(function (vc) {
+          var v = D.vars[vc]; if (!v || v.type !== 'cat' || state.filters[vc]) return;
+          var sub = [];
+          v.levels.forEach(function (l, k) {
+            var r2 = compareTTE(prim.code, itt, focus, ref, function (i) { return v.values[i] === k; });
+            if (r2.n[0] + r2.n[1] >= 5 && r2.cox) sub.push({ label: v.display[k], res: r2 });
+          });
+          if (sub.length) frows = frows.concat([{ header: v.label }], sub);
+        });
+        s3.appendChild(artFigure(fFor, prim.text.name + ' in subgroups.', 'Hazard ratio of ' + armName(focus) + ' versus ' + armName(ref) +
+          ' with 95% confidence interval (log scale); box size reflects the number of patients. Subgroups with fewer than 5 patients or too few events are not shown.',
+          artForest(frows, focus, ref), { cls: 'lsa-fig-forest' }));
+      }
+      if (rp && rs.length) {
+        var rhead = ['Group'].concat(['Evaluable'], rp.cats.map(function (c, k) { return rp.display[k]; }), ['Responded, % (95% CI)'], arms2 ? ['Difference vs ' + armName(ref) + ', points (95% CI)'] : []);
+        var rrows = rs.map(function (q) {
+          var cells = [fmt.int(q.n)].concat(rp.cats.map(function (c, k) { return artPct(q.counts[k], q.n); }), [q.n ? fmt.pct(q.ci.p, 1).replace('%', '') + ' (' + artCI(q.ci.lo, q.ci.hi, 1, true) + ')' : '\u2013']);
+          if (arms2) {
+            var rr = rsOf(ref);
+            if (q.arm === ref || !rr || !q.n || !rr.n) cells.push(q.arm === ref ? '[reference]' : '\u2013');
+            else { var d = newcombe(q.x, q.n, rr.x, rr.n); cells.push(fmt.pp(d.d) + ' (' + fmt.pp(d.lo) + ' to ' + fmt.pp(d.hi) + ')'); }
+          }
+          return { label: armName(q.arm), cells: cells };
+        });
+        s3.appendChild(artTable(tRsp, rp.name + ' (intent-to-treat population)', rhead, rrows,
+          ['No. (%) of evaluable patients. Responders: ' + rp.cats.filter(function (c, k) { return rp.isResp[k]; }).map(function (c) { return rp.display[rp.cats.indexOf(c)]; }).join(' or ') +
+            '. Wilson 95% confidence intervals; differences with Newcombe intervals.'], { cls: rp.cats.length > 5 ? 'lsa-tab-dense' : '' }));
+      }
+    }
+
+    // 4. Safety
+    if (D.ae || D.meas.length) {
+      var s4 = sect('Safety');
+      var tAE = D.ae ? nTab() : null, fAE = D.ae ? nFig() : null, fMeas = D.meas.length ? nFig() : null;
+      var stxt = [];
+      var ae = D.ae ? artAE(saf, focus, ref) : null;
+      if (D.ae) {
+        var anyR2 = saf.arms.map(function (a) { return aeRate(saf, a, function () { return true; }); });
+        var top3 = ae.rows.slice(0, 3).map(function (r) { return lc(D.ae.terms[r.t]); });
+        stxt.push('In the safety population (' + plural(saf.n, 'patient') + ', by the treatment actually received), adverse events were reported by ' +
+          listText(saf.arms.map(function (a, k) { return fmt.pct(anyR2[k].p) + ' of patients on ' + armName(a); })) + ' (Table ' + tAE + '). The most common events were ' + listText(top3) + ' (Figure ' + fAE + ').');
+      }
+      if (fMeas) stxt.push('Laboratory values and vital signs over time are summarised in Figure ' + fMeas + '.');
+      text(s4, stxt);
+      if (D.ae) {
+        var ahead = ['Patients with at least one event'].concat(saf.arms.map(function (a) { return artHeadN(armName(a), saf.byArm[a].length); }), arms2 && saf.arms.indexOf(focus) >= 0 && saf.arms.indexOf(ref) >= 0 ? ['Difference, points (95% CI)'] : []);
+        var arows = cats.map(function (ct) {
+          var rates = saf.arms.map(function (a) { return aeRate(saf, a, ct.pred); });
+          var cells = rates.map(function (r) { return artPct(r.x, r.n); });
+          if (ahead.length > saf.arms.length + 1) {
+            var x = rates[saf.arms.indexOf(focus)], y = rates[saf.arms.indexOf(ref)], d = newcombe(x.x, x.n, y.x, y.n);
+            cells.push(d ? fmt.pp(d.d) + ' (' + fmt.pp(d.lo) + ' to ' + fmt.pp(d.hi) + ')' : '\u2013');
+          }
+          return { label: ct.label, cells: cells };
+        });
+        s4.appendChild(artTable(tAE, 'Adverse events (safety population)', ahead, arows,
+          ['No. (%) of patients with at least one event of each kind.' + (ahead.length > saf.arms.length + 1 ? ' Difference: ' + armName(focus) + ' minus ' + armName(ref) + ', Newcombe 95% confidence interval.' : '')]));
+        s4.appendChild(artFigure(fAE, 'Most common adverse events.', 'Share of patients with each event in each group' +
+          (ahead.length > saf.arms.length + 1 ? ', and the difference between ' + armName(focus) + ' and ' + armName(ref) + ' with its 95% confidence interval (red: more frequent on ' + armName(focus) + ', green: less frequent)' : '') + '. The 15 most frequent events overall.',
+          h('div', null, ae.svg, artKeyRow(saf.arms.map(function (a) { return { color: armColor(a), label: armName(a) }; }))), { cls: 'lsa-fig-ae' }));
+      }
+      if (fMeas) {
+        var ms = D.meas.slice(0, 9);
+        s4.appendChild(artFigure(fMeas, 'Measurements over time.', 'Mean value at each visit with its 95% confidence interval, safety population' +
+          (D.meas.length > ms.length ? '; the first ' + ms.length + ' of ' + D.meas.length + ' measurements' : '') + '.',
+          h('div', null, h('div', { 'class': 'lsa-multi' }, ms.map(function (p) {
+            return h('div', null, h('p', { 'class': 'lsa-panel-title' }, p.label), artMeas(p, saf, 'aval'));
+          })), artKeyRow(saf.arms.map(function (a) { return { color: armColor(a), label: armName(a) }; }))), { cls: 'lsa-fig-meas lsa-fig-split' }));
+      }
+    }
+    if (D.qs.length) {
+      var s5 = sect('Quality of life');
+      var fQ = nFig(), qsl = D.qs.slice(0, 6);
+      text(s5, ['Questionnaire scores are shown as the average change since the start of treatment (Figure ' + fQ + ').']);
+      s5.appendChild(artFigure(fQ, 'Questionnaire scores over time.', 'Mean change from baseline with its 95% confidence interval, intent-to-treat population.',
+        h('div', null, h('div', { 'class': 'lsa-multi' }, qsl.map(function (p) { return h('div', null, h('p', { 'class': 'lsa-panel-title' }, p.label), artMeas(p, itt, 'chg')); })),
+          artKeyRow(itt.arms.map(function (a) { return { color: armColor(a), label: armName(a) }; }))), { cls: 'lsa-fig-meas lsa-fig-split' }));
+    }
+
+    // notes of the study team, methods, article information
+    var notes = Object.keys(D.notes || {}).filter(function (k) { return D.notes[k]; });
+    if (notes.length) {
+      var sN = sect('Comment from the study team');
+      text(sN, notes.map(function (k) { return esc(D.notes[k]).replace(/\n\s*\n/g, '</p><p>'); }));
+    }
+    var sM = sect('Methods');
+    text(sM, [
+      '<b>Populations.</b> Efficacy: intent-to-treat population (ITTFL = Y), by the treatment assigned. Safety: safety population (SAFFL = Y), by the treatment actually received.',
+      '<b>Statistics.</b> Survival was estimated with the Kaplan\u2013Meier method (Greenwood variance); hazard ratios come from a Cox proportional hazards model with Efron ties (unstratified), P values from the log-rank test. ' +
+        'Proportions are given with Wilson 95% confidence intervals and differences with Newcombe intervals; means with 95% t-intervals. All numbers were computed from the study data by the Lumen study story, without adjustment for multiplicity.',
+      '<b>Limitations.</b> A confidence interval that includes no difference means the result could be due to chance. Subgroups and selections are smaller, so their results are less certain. ' +
+        'This document is for communicating results; it does not replace the statistical analysis plan, the validated outputs or the clinical study report.' +
+        (m.is_synthetic ? ' <b>The data are synthetic</b>: they look like a clinical trial but describe no real patients or medicine.' : '') +
+        (D.profile ? ' The study is fictitious: treatment effects were added to synthetic patients for demonstration.' : '')
+    ]);
+    var info = h('section', { 'class': 'lsa-info' }, h('h3', null, 'Article information'),
+      h('p', null, h('b', null, 'Source. '), src + (m.data_created ? ' (data built ' + m.data_created + ')' : '') + '. Study story generated ' + (m.generated || '') + (m.version ? ' with lumen ' + m.version : '') + '; this document on ' + dateTxt + '.'),
+      hasFilters() ? h('p', null, h('b', null, 'Selection. '), 'Only patients matching: ' + filterSummary().join('; ') + '.') : null,
+      h('p', null, h('b', null, 'Comparison. '), arms2 ? armName(focus) + ' versus ' + armName(ref) + ' (reference).' : 'No comparison group.'),
+      h('p', { 'class': 'lsa-link' }, h('b', null, 'Interactive version. '), 'Open the study story to explore these results: filter the patients, switch endpoints and follow every patient.'));
+    art.appendChild(info);
+    // typographic care: no line break inside "n = 210", "95% CI", "HR 0.86", "p = 0.34"
+    var walker = document.createTreeWalker(art, NodeFilter.SHOW_TEXT), tn, nodes = [];
+    while ((tn = walker.nextNode())) if (!(tn.parentNode instanceof SVGElement)) nodes.push(tn);
+    nodes.forEach(function (t) {
+      t.nodeValue = t.nodeValue.replace(/\b(n|p|P) = /g, '$1\u00a0=\u00a0').replace(/95% CI/g, '95%\u00a0CI').replace(/\bHR (\d)/g, 'HR\u00a0$1')
+        .replace(/(\d) (months|years|patients|points)\b/g, '$1\u00a0$2');
+    });
+    return art;
+  }
+
+  // print-only page rules with the running footer (the title is data, so it is written here)
+  function articlePageStyle(title) {
+    var q = function (x) { return '"' + String(x).replace(/["\\]/g, '').replace(/[\r\n]+/g, ' ').slice(0, 90) + '"'; };
+    return '@media print { @page { margin: 17mm 16mm 18mm; ' +
+      '@bottom-left { content: ' + q(title + ' \u00b7 Lumen clinical study story') + '; font: 300 7pt "Helvetica Neue", Helvetica, Arial, sans-serif; color: #6b6860; } ' +
+      '@bottom-right { content: counter(page) " / " counter(pages); font: 7pt "Helvetica Neue", Helvetica, Arial, sans-serif; color: #6b6860; } } ' +
+      '@page :first { @bottom-left { content: none; } } }';
+  }
+  function openArticle(opts) {
+    opts = opts || {};
+    closeArticle();
+    var art;
+    try { art = buildArticle(); } catch (e) {
+      if (window.console) console.error('[lumen story] article', e);
+      toast('The PDF layout could not be built: ' + e.message);
+      return null;
+    }
+    var bar = h('div', { 'class': 'lsa-bar' },
+      h('div', null, h('b', null, 'PDF preview'), h('span', null, 'In the print dialog, choose \u201cSave as PDF\u201d. A4 or US Letter, portrait.')),
+      h('div', null,
+        h('button', { type: 'button', 'class': 'lsa-btn lsa-btn-main', onclick: function () { window.print(); } }, 'Save as PDF\u2026'),
+        h('button', { type: 'button', 'class': 'lsa-btn', onclick: function () { closeArticle(); } }, 'Close')));
+    ART.host = h('div', { 'class': 'ls-article-host' + (opts.print ? ' lsa-printing' : ''), role: 'dialog', 'aria-label': 'PDF preview' }, bar, art);
+    ART.style = h('style', { 'class': 'ls-article-page' }, articlePageStyle(artTitle()));
+    ART.title = document.title;
+    document.title = artTitle() + ' \u00b7 Lumen study story';   // the PDF's title and file name
+    document.head.appendChild(ART.style);
+    document.body.appendChild(ART.host);
+    document.documentElement.classList.add('ls-article-on');
+    if (!opts.print) { ART.key = function (e) { if (e.key === 'Escape') closeArticle(); }; document.addEventListener('keydown', ART.key); ART.host.scrollTop = 0; }
+    return ART.host;
+  }
+  function closeArticle() {
+    if (ART.host) ART.host.remove();
+    if (ART.style) ART.style.remove();
+    if (ART.key) document.removeEventListener('keydown', ART.key);
+    if (ART.title != null) document.title = ART.title;
+    ART.host = ART.style = ART.key = ART.title = null;
+    document.documentElement.classList.remove('ls-article-on');
+  }
+  // Cmd/Ctrl+P anywhere on the page prints the article too
+  if (window.addEventListener) window.addEventListener('beforeprint', function () {
+    if (!D || ART.host || LOCK.on) return;   // a locked story prints nothing of the study
+    ART.auto = true;
+    openArticle({ print: true });
+  });
+  if (window.addEventListener) window.addEventListener('afterprint', function () { if (ART.auto) { ART.auto = false; closeArticle(); } });
+
   // Save the current story as one self-contained HTML file ------------------------------
   function saveStandalone() {
     var css = document.getElementById('lumen-story-css'), js = document.getElementById('lumen-story-js');
@@ -3681,6 +4457,11 @@
     root.classList.add('ls-ready');
     showLock();
     syncHash();
+    // headless printing (lumen::export_story_pdf): the page opens straight in the article layout
+    if (/lumen-print/.test(location.hash) && !LOCK.on) {
+      openArticle({ print: true });
+      window.__lumenArticle = ART.host ? 'ready' : 'failed';
+    }
   }
   // the setup to open with: the share link's, else the saved file's, else the page's
   function pageSetup(base) {

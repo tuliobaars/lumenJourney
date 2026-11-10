@@ -35,7 +35,13 @@ fmt_out_cell <- function(fmt_state) {
   if (is.null(fmt_state)) return("\u2026")
   o <- fmt_state$outputs
   if (!length(o)) return(if (!is.null(fmt_state$error)) "\U0001F4A5 files not written" else "\u2026")
-  runs <- vapply(c("html", "quarto", "shiny"), function(k) if (is.null(o[[k]])) "\u2013" else sub(" .*", "", status_icon(o[[k]]$status)), "")
+  worst <- function(keys) {
+    st <- unlist(lapply(o[intersect(keys, names(o))], `[[`, "status"))
+    if (!length(st)) return("\u2013")
+    order <- c("failed", "errors", "warnings", "attention", "ok", "skipped")
+    sub(" .*", "", status_icon(order[min(match(st, order), na.rm = TRUE)]))
+  }
+  runs <- c(worst("html"), worst(c("quarto", "quarto-cli")), worst(c("shiny-page", "shiny-upload", "shiny-folder", "shiny-live")))
   f <- fmt_state$findings
   f <- f[grepl("^data|^cross-output", f$output), , drop = FALSE]
   data <- if (any(f$severity == "ERROR")) "errors" else if (any(f$severity == "WARNING")) "warnings" else if (any(f$severity == "ATTENTION")) "attention" else "ok"
@@ -66,6 +72,7 @@ render_report <- function(state) {
       sprintf("| R and packages | %s; %s |", env$r, env$pkg_note),
       sprintf("| Quarto | %s |", env$quarto_note),
       sprintf("| Browser checks | %s |", env$browser_note),
+      sprintf("| Password lock | %s |", env$lock_note %||% "\u2013"),
       sprintf("| Generated participants | at most %s per study (`--max-patients`) |", fmt_int(cfg$max_patients)),
       sprintf("| Re-run this draw | `%s` |", state$rerun_cmd), "")
 
@@ -93,7 +100,8 @@ render_report <- function(state) {
       ff <- f[f$study_id == sid, , drop = FALSE]
       sprintf("%d / %d / %d", sum(ff$severity == "ERROR"), sum(ff$severity == "WARNING"), sum(ff$severity == "ATTENTION"))
     } else ""
-    data.frame(`#` = i, Study = sprintf("[%s](#%s)", sid, tolower(sid)), `Based on` = sp$based_on %||% "", Area = sp$therapeutic_area %||% "",
+    verdict <- if (isTRUE(st$done)) study_tests(st, state$config$fail_on %||% "warning")$verdict else "\u2026"
+    data.frame(`#` = i, Study = sprintf("[%s](#%s)", sid, tolower(sid)), Result = verdict, `Based on` = sp$based_on %||% "", Area = sp$therapeutic_area %||% "",
                Phase = sp$phase %||% "", `N (generated / planned)` = n, Arms = sp$n_arms %||% "",
                sas7bdat = cells[["sas7bdat"]], parquet = cells[["parquet"]], `E / W / A` = cnt, check.names = FALSE, stringsAsFactors = FALSE)
   })
@@ -202,7 +210,16 @@ check_reference <- function() {
     c("SECTION-MISSING", "chapters present", "inst/story/lumen-story.js (build* functions)"),
     c("SHINY-REQUEST-FAILED", "upload / folder requests", "run_story() server, story_upload_dir(), story_request_folder()"),
     c("SHINY-NO-REPLY", "upload / folder requests answered", "run_story() server; shiny.maxRequestSize (max_upload_mb)"),
-    c("SHINY-LOG", "messages in the app log", "see the message")
+    c("SHINY-LOG", "messages in the app log", "see the message"),
+    c("LOCK-PASSWORD", "the HTML / Quarto page is locked with lumen's password (SHA-256 of salt:password)", "story_data(password =): meta$lock"),
+    c("LOCK-MISSING", "a page is locked when a password is set", "story_data(password =), run_story(password =)"),
+    c("LOCK-LEAK", "the locked Shiny page holds no study data before the password", "run_story(): ui() stand-in when locked"),
+    c("LOCK-BYPASS", "upload / folder load refused before the password", "run_story() server: lumen_story_files, lumen_story_request"),
+    c("LOCK-WRONG-ACCEPTED", "a wrong password is refused", "run_story() server (lumen_story_auth); submitLock() in lumen-story.js"),
+    c("LOCK-WRONG-SILENT", "a wrong password gets an answer", "run_story() server; lockMessage() in lumen-story.js"),
+    c("LOCK-UNLOCK", "the right password opens the story", "run_story() server (lumen_story_auth); submitLock(), onShinyAuth() in lumen-story.js"),
+    c("LOCK-UNKNOWN", "lock format", "story_data(): meta$lock"),
+    c("LOCK-COURTESY", "HTML / Quarto data readable without the password (by design)", "story_data(password =)")
   )
   data.frame(code = x[, 1], what = x[, 2], where = x[, 3], stringsAsFactors = FALSE)
 }
@@ -258,7 +275,7 @@ study_section <- function(i, sid, st, state) {
         for (so in names(os$sub)) {
           ss <- os$sub[[so]]
           rows[[length(rows) + 1]] <- data.frame(Output = paste0("\u21b3 ", so), Status = status_icon(ss$status), Time = fmt_secs(ss$seconds %||% NA),
-                                                 Size = if (!is.na(ss$payload_bytes %||% NA)) paste(fmt_bytes(ss$payload_bytes), "data") else "",
+                                                 Size = if (!is.na(ss$json_bytes %||% NA)) paste(fmt_bytes(ss$json_bytes), "data") else "",
                                                  Notes = md_escape(paste(c(ss$notes, ss$error), collapse = "; "), 300), stringsAsFactors = FALSE)
         }
       }

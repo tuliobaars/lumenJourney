@@ -72,12 +72,6 @@
 #'   when `params` is `NULL`. The payload grows with patients x parameters x
 #'   visits, so this keeps the story fast and the file small for large studies.
 #' @param teal_url Optional link to the full teal app, shown in the footer.
-#' @param password Password that readers enter to open the story (default
-#'   `"health"`, option `lumen.story_password`); `NULL` or `""` for no
-#'   password. The page only holds a salted SHA-256 hash of it. In the HTML
-#'   file and the Quarto document the lock is a courtesy (the data are in the
-#'   file); [run_story()] checks the password on the server and only then
-#'   sends the data.
 #' @return A list with `meta`, `arms`, `subjects`, `tte`, `rsp`, `ae`, `meas`
 #'   and `qs` (layout: `vignette("story")`), ready for [story_json()].
 #' @seealso [export_story_html()], [run_story()], [story_quarto()]
@@ -107,14 +101,10 @@ story_data <- function(lumen = NULL,
                        subgroup_vars = c("SEX", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"),
                        params = getOption("lumen.story_params"),
                        max_params = 12L,
-                       teal_url = getOption("lumen.teal_url"),
-                       password = getOption("lumen.story_password", "health")) {
+                       teal_url = getOption("lumen.teal_url")) {
   if (!inherits(setup, "lumen_story_setup")) setup <- do.call(story_setup, as.list(setup))
-  lock <- story_lock(password)
   if (is.null(lumen) && isTRUE(setup$source == "simulated") && is.null(data_dir)) {
-    d <- story_data_simulated(setup, title, subtitle, notes, theme, teal_url)
-    d$meta$lock <- lock
-    return(d)
+    return(story_data_simulated(setup, title, subtitle, notes, theme, teal_url))
   }
   if (is.null(lumen)) {
     lumen <- if (!is.null(data_dir)) story_read_study(data_dir) else load_lumen_data(source, synthetic, parquet_dir, cache_global = FALSE)
@@ -200,12 +190,11 @@ story_data <- function(lumen = NULL,
   d$meta$reference_arm <- story_reference_arm(arm_levels, reference_arm)
   d$meta$title <- story_or(title, NULL)
   d$meta$subtitle <- story_or(subtitle, NULL)
-  d$meta$keep_title <- !is.null(story_or(title, NULL)) # the story keeps it, whatever the disease area
+  d$meta$title_fixed <- !is.null(story_or(title, NULL)) # the story keeps it, whatever the disease area
   tte_codes <- vapply(d$tte, `[[`, "", "code")
   d$meta$primary_endpoint <- story_pick(tte_codes, primary_endpoint)
   if (length(tte_codes)) d$tte <- d$tte[order(tte_codes != d$meta$primary_endpoint)]
   d$meta$primary_response <- story_pick(vapply(d$rsp, `[[`, "", "code"), primary_response)
-  d$meta$lock <- lock
   d
 }
 
@@ -214,7 +203,7 @@ story_data <- function(lumen = NULL,
 story_data_simulated <- function(setup, title, subtitle, notes, theme, teal_url) {
   list(
     meta = list(
-      schema = 1L, title = story_or(title, NULL), subtitle = story_or(subtitle, NULL), keep_title = !is.null(story_or(title, NULL)), study_id = "Study",
+      schema = 1L, title = story_or(title, NULL), subtitle = story_or(subtitle, NULL), title_fixed = !is.null(story_or(title, NULL)), study_id = "Study",
       n = 0L, source = "simulated", is_synthetic = TRUE, notes = story_notes(notes),
       teal_url = story_or(teal_url, NULL), theme = match.arg(theme, c("dark", "light", "auto")),
       generated = story_time(Sys.time()), version = as.character(utils::packageVersion("lumen")),
@@ -318,33 +307,6 @@ story_json <- function(data) {
 }
 
 # ---- Helpers -----------------------------------------------------------------
-
-#' Password lock of the story: a salt and the SHA-256 hash of "salt:password"
-#'
-#' The page hashes what the reader types the same way and compares.
-#' @return `NULL` (no password) or `list(salt, hash)`.
-#' @noRd
-story_lock <- function(password, salt = NULL) {
-  if (is.null(password) || isFALSE(password)) return(NULL)
-  if (is.numeric(password)) password <- as.character(password) # e.g. a Quarto parameter 1234
-  if (!is.character(password) || length(password) != 1L || is.na(password)) {
-    stop("[lumen] password must be a single string (or NULL for no password).", call. = FALSE)
-  }
-  if (!nzchar(password)) return(NULL)
-  if (is.null(salt)) {
-    # no use of R's random number generator (it would change the user's random stream)
-    salt <- substr(digest::digest(list(Sys.time(), Sys.getpid(), tempfile()), algo = "sha256"), 1L, 16L)
-  }
-  list(salt = salt, hash = digest::digest(enc2utf8(paste0(salt, ":", password)), algo = "sha256", serialize = FALSE))
-}
-
-#' Is `given` (from the page) the password? Compares hashes, not the strings.
-#' @noRd
-story_password_ok <- function(given, password) {
-  if (!is.character(given) || length(given) != 1L || is.na(given) || !nzchar(given)) return(FALSE)
-  hash <- function(x) digest::digest(enc2utf8(x), algo = "sha256", serialize = FALSE)
-  identical(hash(given), hash(password))
-}
 
 #' @noRd
 story_or <- function(x, y) {

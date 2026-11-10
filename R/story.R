@@ -71,8 +71,7 @@ story_html <- function(data = story_data(), standalone = TRUE, mode = c("html", 
 #' @param data Payload from [story_data()]; by default built from `setup` and
 #'   the data (`data_dir`, or `source`, `synthetic` and `parquet_dir`).
 #' @param open Open the file in the browser afterwards?
-#' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`,
-#'   `password`: the file opens with a password box, `"health"` by default).
+#' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`).
 #' @return Invisibly, the path of the written file.
 #' @seealso [run_story()], [story_quarto()]
 #' @examples
@@ -104,7 +103,7 @@ export_story_html <- function(file = "lumen-story.html",
   dir.create(dirname(file), showWarnings = FALSE, recursive = TRUE)
   writeBin(charToRaw(enc2utf8(as.character(html))), file)
   message(sprintf("[lumen] Study story written to %s (%.1f MB)", file, file.size(file) / 1024^2))
-  #if (isTRUE(open)) utils::browseURL(normalizePath(file))
+  if (isTRUE(open)) utils::browseURL(normalizePath(file))
   invisible(file)
 }
 
@@ -119,10 +118,6 @@ export_story_html <- function(file = "lumen-story.html",
 #' For security, reading folders on the server is only offered when the app
 #' runs on the reader's own computer (localhost) or inside `data_root`.
 #'
-#' With a `password` (default `"health"`), the page first shows a simulated
-#' stand-in study, out of focus behind a password box; the server checks the
-#' password and only then sends the study (and accepts uploads or folders).
-#'
 #' @inheritParams load_lumen_data
 #' @inheritParams story_data
 #' @param data_dir Folder with your own ADaM files to open the app with (see
@@ -134,9 +129,6 @@ export_story_html <- function(file = "lumen-story.html",
 #' @param max_upload_mb Largest total upload, in MB.
 #' @param max_n Largest number of simulated patients readers may ask for
 #'   (at most 1500).
-#' @param password Password to open the app (default `"health"`, option
-#'   `lumen.story_password`); `NULL` or `""` for none. Checked on the server.
-#'   Saved copies of the story keep it (as a hash).
 #' @param ... Further arguments to [story_data()] (e.g. `title`, `notes`).
 #' @return A `shiny.appobj`; it starts when printed (like [run_app()]).
 #' @examples
@@ -145,8 +137,6 @@ export_story_html <- function(file = "lumen-story.html",
 #' run_story(setup = story_setup("neurology", patients = 1234, simulate = TRUE))
 #' run_story(data_dir = "path/to/adam")
 #' run_story(data_root = "/data/studies", uploads = FALSE)
-#' run_story(password = "a-better-password")
-#' run_story(password = NULL) # no password
 #' }
 #' @export
 run_story <- function(setup = getOption("lumen.story_setup", story_setup()),
@@ -158,83 +148,41 @@ run_story <- function(setup = getOption("lumen.story_setup", story_setup()),
                       data_root = NULL,
                       max_upload_mb = 500,
                       max_n = 1500L,
-                      password = getOption("lumen.story_password", "health"),
                       ...) {
   if (!inherits(setup, "lumen_story_setup")) setup <- do.call(story_setup, as.list(setup))
   story_args <- list(...)
-  locked <- !is.null(story_lock(password)) # also validates the password
   max_n <- suppressWarnings(as.integer(max_n)[1])
   max_n <- if (is.na(max_n)) 1500L else max(20L, min(max_n, 1500L))
   launch <- lumen_source_config(source, synthetic, parquet_dir)
   if (!is.null(data_root)) data_root <- normalizePath(data_root, winslash = "/", mustWork = TRUE)
 
   build <- function(lumen = NULL, dir = NULL, folder_ok = FALSE, study_setup = setup) {
-    data <- do.call(story_data, c(list(lumen = lumen, data_dir = dir, setup = study_setup, password = NULL), story_args))
+    data <- do.call(story_data, c(list(lumen = lumen, data_dir = dir, setup = study_setup), story_args))
     data$meta$mode <- "shiny"
     data$meta$shiny <- list(
       max_n = max_n, upload = isTRUE(uploads), folder = isTRUE(folder_ok),
       data_root = data_root, max_upload_mb = max_upload_mb
     )
-    # files saved from the page keep the password (as a hash)
-    if (locked) data$meta$lock <- story_lock(password)
     data
   }
   # your own data always opens as it is (area "auto" = none for real data)
   data_setup <- story_setup("auto", seed = story_or(setup$seed, 20250101L))
-  study <- function(folder_ok) {
-    if (!is.null(data_dir)) {
+
+  ui <- function(req) {
+    folder_ok <- !is.null(data_root) || story_is_local(req$HTTP_HOST)
+    data <- if (!is.null(data_dir)) {
       build(dir = data_dir, folder_ok = folder_ok, study_setup = data_setup)
     } else if (isTRUE(setup$source == "simulated")) {
       build(folder_ok = folder_ok)
     } else {
       build(lumen = load_lumen_data(launch$source, launch$synthetic, launch$parquet_dir, cache_global = FALSE), folder_ok = folder_ok)
     }
-  }
-  # locked: the page opens with a simulated stand-in (no data of the study),
-  # out of focus behind the password box; the server sends the study once the
-  # password is right
-  stand_in <- function(folder_ok) {
-    simulated <- setup
-    simulated$source <- "simulated"
-    data <- build(folder_ok = folder_ok, study_setup = simulated)
-    data$meta$lock <- list(server = TRUE, title = story_or(story_args[["title"]], NULL))
-    data
-  }
-
-  ui <- function(req) {
-    folder_ok <- !is.null(data_root) || story_is_local(req$HTTP_HOST)
-    story_shiny_ui(if (locked) stand_in(folder_ok) else study(folder_ok))
+    story_shiny_ui(data)
   }
 
   server <- function(input, output, session) {
     folder_allowed <- function() !is.null(data_root) || story_is_local(session$clientData$url_hostname)
-    unlocked <- !locked # per session
-    attempts <- 0L
-    shiny::observeEvent(input$lumen_story_auth, {
-      if (!unlocked) {
-        attempts <<- attempts + 1L
-        if (attempts > 20L) {
-          session$sendCustomMessage("lumen-story-auth", list(ok = FALSE, message = "Too many attempts. Reload the page to try again."))
-          session$close()
-          return(invisible())
-        }
-        if (!story_password_ok(input$lumen_story_auth[["password"]], password)) {
-          session$sendCustomMessage("lumen-story-auth", list(ok = FALSE, message = "That is not the password. Try again."))
-          return(invisible())
-        }
-        unlocked <<- TRUE
-      }
-      msg <- tryCatch(
-        list(ok = TRUE, json = as.character(story_json(study(folder_allowed())))),
-        error = function(e) list(ok = FALSE, message = conditionMessage(e))
-      )
-      session$sendCustomMessage("lumen-story-auth", msg)
-    })
     reply <- function(nonce, make) {
-      if (!unlocked) {
-        session$sendCustomMessage("lumen-story-data", list(ok = FALSE, nonce = nonce, message = "Enter the password first."))
-        return(invisible())
-      }
       msg <- tryCatch(
         list(ok = TRUE, nonce = nonce, json = as.character(story_json(make()))),
         error = function(e) list(ok = FALSE, nonce = nonce, message = conditionMessage(e))
@@ -346,9 +294,7 @@ story_asset <- function(name) {
 #' @noRd
 story_page_title <- function(data) {
   meta <- data$meta
-  # [[ ]]: exact names (`$` matches partially, e.g. `title` -> `title_*`)
-  id <- story_or(meta[["study_id"]], "Study")
-  paste0(story_or(meta[["title"]], if (identical(id, "Study")) "Study story" else paste(id, "study")), " \u00b7 Lumen")
+  paste0(story_or(meta$title, paste(story_or(meta$study_id, "Study"), "study")), " \u00b7 Lumen")
 }
 
 #' Is the app opened on the computer that runs it?

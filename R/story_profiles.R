@@ -67,10 +67,7 @@ story_profiles <- function() {
 #'   synthetic labels, or `"auto"`: `"oncology"` for synthetic data, `"none"`
 #'   for real data. Real study data are never relabelled.
 #' @param patients Number of patients, from 20 to 1500. With `simulate = TRUE`
-#'   the number of simulated patients. With synthetic data (bundled or
-#'   generated), up to the number in the data is a random subset of them and
-#'   more are simulated; real study data are never padded (at most all their
-#'   patients).
+#'   the number of simulated patients; with data, a random subset.
 #'   `NULL` uses the area's default (e.g. 386).
 #' @param arms Number of treatment groups, placebo included: 2, 3 or 4. `NULL`
 #'   uses the area's study design.

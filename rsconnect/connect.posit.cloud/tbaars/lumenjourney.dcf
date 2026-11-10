@@ -1,0 +1,10 @@
+name: lumenjourney
+title:
+username: tbaars
+account: tbaars
+server: connect.posit.cloud
+hostUrl: https://api.connect.posit.cloud/v1
+appId: 01a1b79c-1f0d-2310-6ff5-df1f672e5128
+bundleId:
+url: https://connect.posit.cloud/tbaars/content/01a1b79c-1f0d-2310-6ff5-df1f672e5128
+version: 1

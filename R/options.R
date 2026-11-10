@@ -48,9 +48,6 @@
 #'     groups, countries, effects, names ([story_setup()]; default
 #'     `story_setup()`).}
 #'   \item{`lumen.story_theme`}{`"dark"` (default), `"light"` or `"auto"`.}
-#'   \item{`lumen.story_password`}{Password readers enter to open the story
-#'     (default `"health"`; `""` for none). See [story_data()] and
-#'     [run_story()].}
 #'   \item{`lumen.teal_url`}{Link to the full teal app, shown in the story's
 #'     footer.}
 #' }

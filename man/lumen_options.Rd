@@ -57,9 +57,6 @@ charts (default: the first 12 of each dataset).}
 groups, countries, effects, names (\code{\link[=story_setup]{story_setup()}}; default
 \code{story_setup()}).}
 \item{\code{lumen.story_theme}}{\code{"dark"} (default), \code{"light"} or \code{"auto"}.}
-\item{\code{lumen.story_password}}{Password readers enter to open the story
-(default \code{"health"}; \code{""} for none). See \code{\link[=story_data]{story_data()}} and
-\code{\link[=run_story]{run_story()}}.}
 \item{\code{lumen.teal_url}}{Link to the full teal app, shown in the story's
 footer.}
 }

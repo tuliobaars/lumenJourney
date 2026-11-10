@@ -138,21 +138,6 @@ for (const arms of [2, 3, 4]) {
   ok(none.meta.n === 277 && none.arms[0] === "A: Drug X", "no area: original labels, subset");
   const real = mockPayload(300, 4); real.meta.is_synthetic = false;
   ok(L.build(real, { area: "oncology", source: "file" }).arms[0] === "A: Drug X", "real data are never relabelled");
-  const more = L.build(mockPayload(400, 3), { area: "oncology", source: "file", patients: 1200, seed: 5 });
-  ok(more.meta.n === 1200 && more.meta.setup.source === "simulated", `beyond the synthetic file: simulated (${more.meta.n}, ${more.meta.setup.source})`);
-  const realMore = L.build(real, { source: "file", patients: 1200 });
-  ok(realMore.meta.n === 300 && realMore.meta.setup.source === "file", `real data: never padded (${realMore.meta.n})`);
-  const titled = mockPayload(400, 3); titled.meta.title = "My study"; titled.meta.keep_title = true;
-  const tsub = L.build(titled, { area: "oncology", source: "file", patients: 120 });
-  ok(tsub.meta.n === 120 && tsub.meta.title === "My study", `a title from R keeps the subset (${tsub.meta.n})`);
-}
-// ---- password lock: the page's SHA-256 equals Node's (and R's digest, see test-story.R)
-{
-  const { createHash, randomBytes } = await import("node:crypto");
-  const texts = ["", "abc", "abc:health", "a".repeat(55), "a".repeat(56), "a".repeat(64), "x".repeat(1000), "p\u00e4ssw\u00f6rd \u2713"];
-  for (let i = 0; i < 60; i++) texts.push(randomBytes(i * 3).toString("base64"));
-  ok(texts.every((t) => L.sha256(t) === createHash("sha256").update(t, "utf8").digest("hex")), "sha256 matches node:crypto");
-  ok(L.sha256("abc:health") === "1a5550bfbb85926cd1a12383b849f343ecf74e3029384e7aa1fcbfd04662e21c", "sha256 of the R test vector");
 }
 // ---- speed
 {

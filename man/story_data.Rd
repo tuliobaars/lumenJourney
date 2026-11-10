@@ -25,8 +25,7 @@ story_data(
   subgroup_vars = c("SEX", "AGEGR1", "RACE", "REGION1", "BMRKR2", "STRATA1", "STRATA2"),
   params = getOption("lumen.story_params"),
   max_params = 12L,
-  teal_url = getOption("lumen.teal_url"),
-  password = getOption("lumen.story_password", "health")
+  teal_url = getOption("lumen.teal_url")
 )
 
 story_subject_vars()
@@ -93,13 +92,6 @@ when \code{params} is \code{NULL}. The payload grows with patients x parameters 
 visits, so this keeps the story fast and the file small for large studies.}
 
 \item{teal_url}{Optional link to the full teal app, shown in the footer.}
-
-\item{password}{Password that readers enter to open the story (default
-\code{"health"}, option \code{lumen.story_password}); \code{NULL} or \code{""} for no
-password. The page only holds a salted SHA-256 hash of it. In the HTML
-file and the Quarto document the lock is a courtesy (the data are in the
-file); \code{\link[=run_story]{run_story()}} checks the password on the server and only then
-sends the data.}
 }
 \value{
 A list with \code{meta}, \code{arms}, \code{subjects}, \code{tte}, \code{rsp}, \code{ae}, \code{meas}

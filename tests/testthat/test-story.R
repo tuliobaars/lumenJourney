@@ -10,7 +10,7 @@ story_options_unset <- list(
   lumen.story_title = NULL, lumen.story_subtitle = NULL, lumen.story_notes = NULL,
   lumen.story_reference_arm = NULL, lumen.story_primary_endpoint = NULL,
   lumen.story_primary_response = NULL, lumen.story_params = NULL, lumen.teal_url = NULL,
-  lumen.story_setup = NULL, lumen.story_theme = NULL, lumen.story_password = NULL
+  lumen.story_setup = NULL, lumen.story_theme = NULL
 )
 story_lumen <- function(sc) {
   out <- scenario(sc)$processed
@@ -134,7 +134,7 @@ test_that("story_json keeps length-1 vectors as arrays and writes missing values
   expect_type(back$arms, "list")
   expect_length(back$arms, 1)
   expect_type(back$meta$filters, "list")
-  expect_null(back$meta[["title"]]) # [[ ]]: `$` matches names partially
+  expect_true(is.null(back$meta$title))
   expect_identical(length(back$subjects$id), d$meta$n)
 })
 
@@ -151,8 +151,7 @@ test_that("story_html: every output embeds the same fragment, with no markup in 
   expect_match(frag, "data-mode=\"quarto\" data-theme=\"dark\"", fixed = TRUE)
   expect_match(page, "<body class=\"ls-host ls-host-dark\">", fixed = TRUE)
   d$meta$theme <- "auto"
-  # no theme on the story element (the CSS itself does mention data-theme)
-  expect_match(as.character(story_html(d, standalone = FALSE)), "id=\"lumen-story\" data-mode=\"html\">", fixed = TRUE)
+  expect_false(grepl("data-theme=", as.character(story_html(d, standalone = FALSE)), fixed = TRUE))
   json <- regmatches(frag, regexpr("(?s)id=\"lumen-story-data\">.*?</script>", frag, perl = TRUE))
   json <- sub("^id=\"lumen-story-data\">", "", sub("</script>$", "", json))
   expect_false(grepl("<", json, fixed = TRUE))
@@ -300,7 +299,7 @@ test_that("simulated setup: no patients in the file, the story simulates them", 
   expect_identical(d$meta$source, "simulated")
   expect_length(d$subjects$id, 0)
   expect_identical(d$meta$setup$source, "simulated")
-  expect_true(d$meta$keep_title)
+  expect_true(d$meta$title_fixed)
   f <- withr::local_tempfile(fileext = ".html")
   suppressMessages(export_story_html(f, data = d, open = FALSE))
   expect_lt(file.size(f), 600 * 1024) # front end + profiles only
@@ -347,40 +346,3 @@ test_that("story_html embeds the disease areas for the browser", {
   expect_false(grepl("<", prof, fixed = TRUE))
   expect_setequal(names(jsonlite::fromJSON(prof)$profiles), story_profiles()$area)
 })
-
-# ---- Password lock ------------------------------------------------------------------
-
-test_that("password lock: a salted hash in the page, computed like the browser does", {
-  expect_null(story_lock(NULL))
-  expect_null(story_lock(""))
-  expect_null(story_lock(FALSE))
-  expect_error(story_lock(c("a", "b")), "single string")
-  expect_error(story_lock(NA_character_), "single string")
-  # sha256("abc:health"); lumen-story.js computes the same (tools/story-dev)
-  expect_identical(story_lock("health", salt = "abc")$hash, "1a5550bfbb85926cd1a12383b849f343ecf74e3029384e7aa1fcbfd04662e21c")
-  expect_identical(story_lock(1234, salt = "s")$hash, story_lock("1234", salt = "s")$hash)
-  expect_false(identical(story_lock("health")$salt, story_lock("health")$salt))
-  expect_true(story_password_ok("health", "health"))
-  expect_false(story_password_ok("Health", "health"))
-  expect_false(story_password_ok(NULL, "health"))
-  expect_false(story_password_ok(list("health"), "health"))
-  expect_false(story_password_ok("", "health"))
-})
-
-test_that("password lock: on by default (\"health\"), off with NULL or \"\", never in clear text", {
-  withr::local_options(story_options_unset)
-  d <- story_data(setup = story_setup(simulate = TRUE))
-  expect_named(d$meta$lock, c("salt", "hash"))
-  expect_identical(d$meta$lock$hash, story_lock("health", salt = d$meta$lock$salt)$hash)
-  expect_null(story_data(setup = story_setup(simulate = TRUE), password = NULL)$meta[["lock"]])
-  off <- withr::with_options(list(lumen.story_password = ""), story_data(setup = story_setup(simulate = TRUE)))
-  expect_null(off$meta[["lock"]])
-  secret <- story_data(setup = story_setup(simulate = TRUE), password = "zebra-42")
-  expect_false(grepl("zebra-42", as.character(story_html(secret)), fixed = TRUE))
-  file_data <- story_data(story_lumen(lumen_scenarios()[[1]]), password = "zebra-42")
-  expect_identical(file_data$meta$lock$hash, story_lock("zebra-42", salt = file_data$meta$lock$salt)$hash)
-  # Shiny: the password is validated up front
-  expect_error(suppressMessages(run_story(password = c("a", "b"))), "single string")
-  expect_s3_class(suppressMessages(run_story(password = NULL)), "shiny.appobj")
-})
-

@@ -6,4 +6,4 @@
 #   options(lumen.data_source = "parquet", lumen.parquet_dir = "path/to/adam")
 
 pkgload::load_all(export_all = FALSE, helpers = FALSE, attach_testthat = FALSE, quiet = TRUE)
-lumen::run_story()
+lumen::run_app()

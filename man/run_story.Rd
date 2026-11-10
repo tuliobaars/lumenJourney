@@ -14,7 +14,6 @@ run_story(
   data_root = NULL,
   max_upload_mb = 500,
   max_n = 1500L,
-  password = getOption("lumen.story_password", "health"),
   ...
 )
 }
@@ -47,10 +46,6 @@ localhost.}
 \item{max_n}{Largest number of simulated patients readers may ask for
 (at most 1500).}
 
-\item{password}{Password to open the app (default \code{"health"}, option
-\code{lumen.story_password}); \code{NULL} or \code{""} for none. Checked on the server.
-Saved copies of the story keep it (as a hash).}
-
 \item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes}).}
 }
 \value{
@@ -66,10 +61,6 @@ as a standalone HTML file from the page.
 \details{
 For security, reading folders on the server is only offered when the app
 runs on the reader's own computer (localhost) or inside \code{data_root}.
-
-With a \code{password} (default \code{"health"}), the page first shows a simulated
-stand-in study, out of focus behind a password box; the server checks the
-password and only then sends the study (and accepts uploads or folders).
 }
 \examples{
 \dontrun{
@@ -77,7 +68,5 @@ run_story()
 run_story(setup = story_setup("neurology", patients = 1234, simulate = TRUE))
 run_story(data_dir = "path/to/adam")
 run_story(data_root = "/data/studies", uploads = FALSE)
-run_story(password = "a-better-password")
-run_story(password = NULL) # no password
 }
 }

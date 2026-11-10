@@ -1,15 +1,15 @@
 """Headless smoke test of a built story page (Chromium via playwright).
 
-    python3 tools/story-dev/smoke.py story.html [--chromium /path/to/chrome] [--password health]
+    python3 tools/story-dev/smoke.py story.html [--chromium /path/to/chrome]
 
-Opens the password lock (if any), scrolls through every chapter, uses the main controls (filters, endpoint,
+Scrolls through every chapter, uses the main controls (filters, endpoint,
 comparator, explorer presets, patient record, dark mode) and fails on any
 console error.
 """
 import asyncio, pathlib, sys
 from playwright.async_api import async_playwright
 
-async def main(page_file, chromium=None, password="health"):
+async def main(page_file, chromium=None):
     url = pathlib.Path(page_file).resolve().as_uri()
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=chromium) if chromium else await p.chromium.launch()
@@ -20,17 +20,6 @@ async def main(page_file, chromium=None, password="health"):
             pg.on("console", lambda m: errors.append(f"{width}px: {m.text}") if m.type == "error" else None)
             await pg.goto(url)
             await pg.wait_for_timeout(800)
-            if await pg.query_selector(".ls-lock"):
-                await pg.fill(".ls-lock-input", "not it")
-                await pg.keyboard.press("Enter")
-                await pg.wait_for_timeout(300)
-                if not await pg.query_selector(".ls-lock-wrong"):
-                    errors.append(f"{width}px: a wrong password was not refused")
-                await pg.fill(".ls-lock-input", password)
-                await pg.keyboard.press("Enter")
-                await pg.wait_for_timeout(1200)
-                if await pg.query_selector(".ls-lock"):
-                    errors.append(f"{width}px: the password did not open the story")
             y, total = 0, await pg.evaluate("document.documentElement.scrollHeight")
             while y < total:
                 await pg.evaluate(f"window.scrollTo(0, {y})")
@@ -75,5 +64,4 @@ async def main(page_file, chromium=None, password="health"):
 if __name__ == "__main__":
     args = sys.argv[1:]
     chromium = args[args.index("--chromium") + 1] if "--chromium" in args else None
-    password = args[args.index("--password") + 1] if "--password" in args else "health"
-    asyncio.run(main(args[0], chromium, password))
+    asyncio.run(main(args[0], chromium))

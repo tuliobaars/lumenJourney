@@ -437,10 +437,11 @@ check_payload <- function(p, gen, spec, cfg, output, format) {
 
 # ---- cross-output and cross-format comparisons ----------------------------------------------------------
 
-volatile_meta <- function() c("generated", "mode", "shiny", "data_dir", "data_created", "build_ms", "version")
+# lock: random salt per page, compared on its own (check_lock)
+volatile_meta <- function() c("generated", "mode", "shiny", "data_dir", "data_created", "build_ms", "version", "lock")
 
 normalise_payload <- function(p) {
-  if (is.null(p)) return(NULL)
+  if (!is.list(p)) return(NULL)
   p$meta[intersect(names(p$meta), volatile_meta())] <- NULL
   p
 }
@@ -461,7 +462,7 @@ check_cross_output <- function(payloads, reference) {
   ref <- payloads[[reference]]
   for (nm in setdiff(names(payloads), reference)) {
     p <- payloads[[nm]]
-    if (is.null(p)) next
+    if (!is.list(p)) next
     d <- payload_parts_differ(ref, p)
     if (length(d)) C$add("ERROR", "CROSS-OUTPUT", sprintf("The %s output shows different data than the %s output.", nm, reference),
                          paste("differs in:", toString(d)))
@@ -559,3 +560,102 @@ check_datasets_read <- function(messages, generated, extras, output = "data (htm
   }
   C$get()
 }
+
+# ---- password lock (lumen >= the version with story_data(password =)) ----------------------------------------
+
+sha256_hex <- function(x) {
+  x <- enc2utf8(x)
+  if ("sha256sum" %in% getNamespaceExports("tools")) return(unname(tools::sha256sum(bytes = charToRaw(x))))   # R >= 4.5
+  if (requireNamespace("digest", quietly = TRUE)) return(digest::digest(x, algo = "sha256", serialize = FALSE))
+  if (requireNamespace("openssl", quietly = TRUE)) return(as.character(openssl::sha256(x)))
+  NULL
+}
+
+#' The password lumen uses when none is given (its own default), or the one given to the suite.
+#' feature = FALSE: this lumen has no password lock.
+lock_config <- function(setting = "auto") {
+  fm <- function(f) tryCatch(formals(getExportedValue("lumen", f)), error = function(e) NULL)
+  has <- function(f) "password" %in% names(fm(f))
+  val <- function(f) {
+    if (!has(f)) return(NULL)
+    v <- tryCatch(eval(fm(f)$password, envir = new.env(parent = asNamespace("lumen"))), error = function(e) NULL)
+    if (is.character(v) && length(v) == 1 && !is.na(v)) v else NULL
+  }
+  feature <- has("story_data") || has("run_story")
+  setting <- setting %||% "auto"
+  if (identical(setting, "none")) return(list(feature = feature, story = NULL, app = NULL, source = "none (--password=none)"))
+  if (!identical(setting, "auto")) return(list(feature = feature, story = setting, app = setting, source = "--password"))
+  story <- val("story_data")
+  src <- "lumen's default (story_data() / run_story() argument `password`)"
+  if (feature && is.null(story)) {   # e.g. password = NULL with the default read elsewhere: the Quarto template's parameter
+    qmd <- tryCatch(readLines(system.file("quarto", "lumen-story.qmd", package = "lumen"), warn = FALSE), error = function(e) character(0))
+    m <- regmatches(qmd, regexec("^\\s*password:\\s*\"([^\"]*)\"", qmd))
+    m <- Filter(length, m)
+    if (length(m)) {
+      story <- m[[1]][2]
+      src <- "the default of lumen's Quarto template (params: password)"
+    }
+  }
+  list(feature = feature, story = story, app = val("run_story") %||% story,
+       source = if (feature) src else "none (this lumen has no password lock)")
+}
+
+lock_note <- function(lc) {
+  if (!isTRUE(lc$feature)) return("not in this version of lumen")
+  pw <- lc$story %||% lc$app
+  if (is.null(pw) || !nzchar(pw)) return("in lumen, but no password is set by default: pages are not locked")
+  sprintf("locked pages are opened with %s; a wrong password is tried first and must be refused", lc$source)
+}
+
+#' The lock of one output's story data. Shiny pages (lock$server) hold a stand-in: the real study must
+#' not be in them (checked against the generated participant IDs).
+check_lock <- function(p, output, lc, real_ids = character(0), page_text = NULL) {
+  C <- collector(output)
+  if (!is.list(p)) return(C$get())
+  lk <- p$meta$lock
+  pw <- if (startsWith(output, "shiny")) lc$app %||% lc$story else lc$story
+  if (is.null(lk)) {
+    if (isTRUE(lc$feature) && nzchar(pw %||% "")) {
+      C$add("WARNING", "LOCK-MISSING", sprintf("The %s output is not locked although a password is set.", output))
+    }
+    return(C$get())
+  }
+  if (isTRUE(lk$server)) {
+    txt <- page_text %||% as.character(jsonlite::toJSON(p, auto_unbox = TRUE))
+    ids <- utils::head(unique(real_ids[nzchar(real_ids)]), 200)
+    hit <- ids[vapply(ids, function(i) grepl(i, txt, fixed = TRUE), logical(1))]
+    if (length(hit)) {
+      C$add("ERROR", "LOCK-LEAK", sprintf("The locked page (%s) contains the study's data (%d participant IDs) before the password is entered.", output, length(hit)),
+            paste("e.g.", toString(utils::head(hit, 3))))
+    }
+  } else if (!is.null(lk$hash)) {
+    if (is.null(pw) || !nzchar(pw)) {
+      C$add("HARNESS", "LOCK-NO-PASSWORD", sprintf("The %s output is locked but the suite does not know the password (--password=).", output))
+    } else {
+      h <- sha256_hex(paste0(lk$salt %||% "", ":", pw))
+      if (is.null(h)) C$add("HARNESS", "LOCK-NO-SHA256", "No SHA-256 available (R >= 4.5, or the digest / openssl package) to check the lock.")
+      else if (!identical(h, lk$hash)) C$add("ERROR", "LOCK-PASSWORD", sprintf("The %s output is locked with another password than %s.", output, lc$source))
+    }
+    if (output == "html") C$add("INFO", "LOCK-COURTESY", "HTML and Quarto locks are a courtesy: the study data are in the file and readable without the password (by design).")
+  } else {
+    C$add("WARNING", "LOCK-UNKNOWN", sprintf("The %s output has a lock the suite does not recognise.", output), substr(as.character(jsonlite::toJSON(lk, auto_unbox = TRUE)), 1, 200))
+  }
+  C$get()
+}
+
+#' What the browser saw of a lock (see browser/run.js)
+lock_browser_findings <- function(lk, output) {
+  C <- collector(output)
+  if (is.null(lk) || !isTRUE(lk$locked)) return(C$get())
+  if (identical(lk$wrong, "opened")) {
+    C$add("ERROR", "LOCK-WRONG-ACCEPTED", sprintf("The locked page (%s) opened with a wrong password.", output))
+  } else if (is.null(lk$message) || grepl("^no password given", lk$message %||% "")) {
+    C$add("HARNESS", "LOCK-NO-PASSWORD", sprintf("The page (%s) is locked and the suite has no password for it: the page was not checked past the lock.", output))
+  } else if (!isTRUE(lk$unlocked)) {
+    C$add("ERROR", "LOCK-UNLOCK", sprintf("The locked page (%s) did not open with the password.", output), lk$message)
+  } else if (!is.null(lk$wrong) && !startsWith(lk$wrong, "refused")) {
+    C$add("WARNING", "LOCK-WRONG-SILENT", sprintf("A wrong password on the page (%s) got no visible answer.", output), lk$wrong)
+  }
+  C$get()
+}
+

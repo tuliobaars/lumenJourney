@@ -23,10 +23,7 @@ synthetic labels, or \code{"auto"}: \code{"oncology"} for synthetic data, \code{
 for real data. Real study data are never relabelled.}
 
 \item{patients}{Number of patients, from 20 to 1500. With \code{simulate = TRUE}
-the number of simulated patients. With synthetic data (bundled or
-generated), up to the number in the data is a random subset of them and
-more are simulated; real study data are never padded (at most all their
-patients).
+the number of simulated patients; with data, a random subset.
 \code{NULL} uses the area's default (e.g. 386).}
 
 \item{arms}{Number of treatment groups, placebo included: 2, 3 or 4. \code{NULL}

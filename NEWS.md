@@ -1,5 +1,16 @@
 # lumen 0.2.0
 
+* Story, light theme: off-white "paper" background, warm greys and hairlines,
+  more whitespace around sections, cards and text, and a light Helvetica Neue
+  (Linotype's Helvetica Neue LT when installed) with size-dependent tracking
+  and kerning. The dark theme is unchanged.
+* Story, PDF: the **PDF** button opens the story as a journal-style article
+  (key points, structured abstract, numbered figures and three-line tables:
+  baseline characteristics, patient flow, the patient journey step by step,
+  Kaplan-Meier curves with numbers at risk, time-to-event and response tables,
+  subgroups, adverse events, measurements over time, methods), saved as PDF
+  from the browser; printing the page prints the article too. New
+  `export_story_pdf()` writes it from R (with chromote).
 * New **study story**: the trial told as an animated, interactive one-page
   narrative for non-technical audiences (clinicians, study leadership,
   stakeholders). Chapters: at a glance (plain-language results), the patient
@@ -49,30 +60,8 @@
   new panels.
 * The story opens in dark mode (`theme = "light"` / `"auto"`, option
   `lumen.story_theme`).
-* Password: every output opens with a password box over the story, out of
-  focus (bokeh). Default `"health"`; `password =` in `story_data()` /
-  `export_story_html()` / `run_story()`, the Quarto parameter `password`, or
-  option `lumen.story_password` (`NULL` / `""` for none). Pages hold only a
-  salted SHA-256 hash. `run_story()` checks it on the server and only then
-  sends the study (the page shows a simulated stand-in until then).
-* Study setup: up to 1,500 patients in every output. With the synthetic data
-  of the file (e.g. the bundled 400 patients), more patients than the file
-  holds are simulated; real data are never padded.
-* Fix: a title set in R no longer stops the study setup from taking a subset
-  of patients.
-* Fix: the page title of a story without a title read "FALSE" (`$` partial
-  matching of `meta$title_fixed`, now `meta$keep_title`).
 * `vignette("story")`; front-end development harness and statistics check in
   `tools/story-dev/`.
-* Housekeeping: removed the macOS leftovers (`__MACOSX/`, `._*`,
-  `.DS_Store`), a rendered copy of the Quarto story inside `inst/quarto/`
-  and the duplicate project file `lumen.Rproj` (the project is
-  `lumenJourney.Rproj`); Quarto renders are now ignored by git and
-  `R CMD build`. The root story launcher is `app_story.R` (a second
-  `story.R` was easily confused with `R/story.R`). `renv/activate.R` and
-  `renv/settings.json` are no longer git-ignored (`.Rprofile` needs them).
-  `digest` joins Imports (the password hash; already installed with
-  htmltools).
 
 # lumen 0.1.0
 
@@ -92,3 +81,6 @@
   resolved data-source settings.
 * Fix: `ADLBPCA` now has join keys, so the ADSL filters (sex, age) also apply
   to the PCA module (the exploratory template silently lacked them).
+* Housekeeping: removed the macOS archive leftovers (`__MACOSX/`, `._*`
+  files, now ignored); the root story launcher is `app_story.R` (it was a
+  second `story.R`, easily confused with `R/story.R`).

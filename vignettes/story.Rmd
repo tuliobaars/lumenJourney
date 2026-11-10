@@ -63,30 +63,30 @@ they show the same numbers and offer the same **Study setup**. From the
 project folder, `shiny::runApp("app_story.R")` launches the Shiny version (like
 `app.R` does for the teal app).
 
-## Password
+## The article: a journal-style PDF
 
-All three outputs open with a password box, the story out of focus behind it
-(the password is `"health"` unless you choose another). Readers type it once
-per browser tab.
+Every story also exists as an **article**, laid out like a paper in Nature,
+Science or JAMA: title and standfirst, *Key points*, a structured abstract,
+then participants (baseline table, patient flow), the patient journey (one
+panel per step of the story), efficacy (Kaplan-Meier curves with numbers at
+risk, time-to-event table, subgroups, response), safety (adverse events,
+measurements over time), methods and article information. Figures and tables
+are numbered and cited in the text; every number is the one on the page, for
+the current study setup, comparison and filters.
+
+In the story, the **PDF** button (top bar, and *PDF article* at the bottom)
+opens a preview; *Save as PDF* prints it from the browser (A4 or US Letter).
+Printing the page (Cmd/Ctrl+P) prints the article too. From R, with the
+*chromote* package and Chrome:
 
 ```{r}
-export_story_html("study.html", password = "sunrise-2025")
-run_story(password = "sunrise-2025")
-options(lumen.story_password = "sunrise-2025")  # for every output, incl. Quarto
-export_story_html("open.html", password = NULL)  # no password
+export_story_pdf("study.pdf", data_dir = "path/to/adam", paper = "letter")
 ```
 
-In the Quarto template it is the `password` parameter (`""` for none).
-
-How safe is it? The page only holds a salted SHA-256 hash of the password,
-never the password itself. **Shiny** checks it on the server: until it is
-right, the page only shows a simulated stand-in study (nothing from your
-data) and the server refuses uploads and folders. The **HTML file** and the
-**Quarto document** are files that hold the data, so their lock is a courtesy
-that keeps casual readers out, not encryption: share them only with people
-who may see the data, and use the Shiny app (behind your organisation's
-sign-in, e.g. Posit Connect) for confidential studies. Files saved from the
-page keep the password.
+The light theme is made for reading: an off-white paper background, more room
+around everything, and a light Helvetica Neue (Linotype's *Helvetica Neue LT*
+when it is installed, otherwise the system's Helvetica Neue) with tracking
+adjusted to the size. The article always uses it, whatever the page's theme.
 
 ## The study setup: reshape the study in a moment
 
@@ -97,7 +97,7 @@ chips to switch the disease area. The panel offers:
 |---|---|
 | Disease area | Oncology, Cardiology, Neurology, Immunology, Infectious disease, Metabolism, or none (generic labels) |
 | Where the patients come from | Simulated (generated in the browser) or the data in the file (e.g. the bundled random.cdisc.data study) |
-| Number of patients | 20 to 1,500. With the synthetic data in the file, up to its size is a random subset and more are simulated; real data: a subset, never padded |
+| Number of patients | 20 to 1,500 simulated (a random subset when using the data) |
 | Random seed | The same seed always gives the same study |
 | Treatment groups | 2, 3 or 4, placebo included |
 | Allocation | The study design (e.g. 2:1), equal, or 2:1 versus placebo |

@@ -1,104 +1,24 @@
-# The three story outputs, run the way a user runs them, each in a fresh R
-# process (isolation; memory is released after every run):
-#   html    lumen::export_story_html(file, data_dir = <folder>)
-#   quarto  lumen::story_quarto() template, rendered with the Quarto CLI and
-#           -P data_dir:<folder> (fallback: rmarkdown + pandoc emulation)
-#   shiny   lumen::run_story(data_dir = <folder>) served on localhost: page
-#           load, upload of the files and "load a folder" through the page
-#           (browser), plus the same requests through shiny::testServer()
-
-# ---- subprocess task (self-contained: it is serialised to a fresh R session) --------------------------
-lumen_task <- function(task, args, libs) {
-  .libPaths(unique(c(libs, .libPaths())))
-  warnings <- character(0)
-  messages <- character(0)
-  t0 <- Sys.time()
-  value <- tryCatch(
-    withCallingHandlers(
-      switch(task,
-        config = list(
-          subject_vars = unique(c(lumen::story_subject_vars(), eval(formals(lumen::story_data)$filter_vars),
-                                  eval(formals(lumen::story_data)$subgroup_vars))),
-          version = as.character(utils::packageVersion("lumen")),
-          path = find.package("lumen"),
-          js = system.file("story", "lumen-story.js", package = "lumen"),
-          packages = vapply(c("arrow", "haven", "shiny", "jsonlite", "htmltools", "knitr", "rmarkdown"), function(p) {
-            tryCatch(as.character(utils::packageVersion(p)), error = function(e) NA_character_)
-          }, ""),
-          r = R.version.string
-        ),
-        html = {
-          lumen::export_story_html(args$file, data_dir = args$data_dir, open = FALSE)
-          args$file
-        },
-        quarto_template = lumen::story_quarto(args$dir, overwrite = TRUE),
-        quarto_rmarkdown = {
-          rmd <- sub("\\.qmd$", ".Rmd", args$qmd)
-          file.copy(args$qmd, rmd, overwrite = TRUE)
-          fmt <- rmarkdown::html_document(self_contained = TRUE, theme = NULL, highlight = NULL, mathjax = NULL)
-          fmt$knitr$opts_chunk <- list(echo = FALSE, warning = FALSE, message = FALSE)
-          rmarkdown::render(rmd, output_format = fmt, output_file = basename(args$out), output_dir = dirname(args$out),
-                            params = list(data_dir = args$data_dir), quiet = TRUE, envir = new.env())
-        },
-        shiny_server = {
-          app <- lumen::run_story(data_dir = args$data_dir, data_root = args$data_root)
-          box <- new.env()
-          box$msgs <- list()
-          shiny::testServer(app, {
-            unlockBinding("sendCustomMessage", session)
-            session$sendCustomMessage <- function(type, message) {
-              box$msgs[[length(box$msgs) + 1L]] <- list(type = type, ok = isTRUE(message$ok), message = message$message,
-                                                         json = message$json, at = Sys.time())
-            }
-            t1 <- Sys.time()
-            if (length(args$files)) {
-              session$setInputs(lumen_story_files = data.frame(name = basename(args$files), size = file.size(args$files),
-                                                               type = "", datapath = args$files, stringsAsFactors = FALSE))
-            }
-            box$upload_s <- as.numeric(difftime(Sys.time(), t1, units = "secs"))
-            t1 <- Sys.time()
-            session$setInputs(lumen_story_request = list(action = "folder", path = args$data_dir, nonce = "suite-folder"))
-            box$folder_s <- as.numeric(difftime(Sys.time(), t1, units = "secs"))
-          })
-          list(msgs = box$msgs, upload_s = box$upload_s, folder_s = box$folder_s)
-        },
-        stop("unknown task ", task)
-      ),
-      warning = function(w) {
-        warnings <<- c(warnings, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      },
-      message = function(m) {
-        messages <<- c(messages, sub("\n$", "", conditionMessage(m)))
-        invokeRestart("muffleMessage")
-      }
-    ),
-    error = function(e) structure(list(msg = conditionMessage(e)), class = "task_error")
-  )
-  list(value = if (!inherits(value, "task_error")) value, error = if (inherits(value, "task_error")) value$msg,
-       warnings = unique(warnings), messages = messages, seconds = as.numeric(difftime(Sys.time(), t0, units = "secs")))
-}
-
-run_lumen_task <- function(task, args, env, timeout = 600) {
-  t0 <- Sys.time()
-  res <- tryCatch(
-    callr::r(lumen_task, args = list(task = task, args = args, libs = env$libs), libpath = env$libs,
-             user_profile = FALSE, timeout = timeout, show = FALSE, spinner = FALSE),
-    error = function(e) {
-      timed_out <- inherits(e, "callr_timeout_error") || grepl("timed out|timeout", conditionMessage(e), ignore.case = TRUE)
-      list(value = NULL, error = if (timed_out) sprintf("timed out after %d s", timeout) else paste("R process failed:", conditionMessage(e)),
-           timeout = timed_out, warnings = character(0), messages = character(0))
-    }
-  )
-  res$seconds <- res$seconds %||% as.numeric(difftime(Sys.time(), t0, units = "secs"))
-  res
-}
+# The three story outputs, run the way a user runs them. They run inside a
+# worker (R/worker.R): an R session that has lumen loaded once, so each call
+# costs only lumen's own work.
+#   html         lumen::export_story_html(file, data_dir = <folder>)
+#   quarto       the lumen::story_quarto() template: its R chunks knitted with the
+#                template's parameters (data_dir = <folder>) in the worker, and,
+#                for sampled studies (every study in the full profile), a real
+#                `quarto render` (fallback: rmarkdown + pandoc)
+#   shiny-page   lumen::run_story(data_dir = <folder>): the page the app serves,
+#                built by the app's own HTTP handler
+#   shiny-upload / shiny-folder   the app's server with shiny::testServer():
+#                upload of the files, and "load a folder" (data_root)
+#   shiny-live   sampled (every study in the full profile): the app served on
+#                localhost, opened in a browser, files uploaded and the folder
+#                loaded through the page
 
 # ---- shared result helpers -------------------------------------------------------------------------------
 
 output_result <- function(output) {
   list(output = output, status = "ok", seconds = NA_real_, error = NULL, warnings = character(0), messages = character(0),
-       file = NULL, bytes = NA_real_, payload = NULL, payload_bytes = NA_real_, browser = NULL, notes = character(0),
+       file = NULL, bytes = NA_real_, payload = NULL, json_bytes = NA_real_, browser = NULL, notes = character(0),
        findings = new_findings(), sub = list())
 }
 
@@ -163,31 +83,6 @@ browser_findings <- function(pr, output, payload = NULL, phase = "main") {
   C$get()
 }
 
-# ---- html -----------------------------------------------------------------------------------------------
-
-run_output_html <- function(data_dir, out_dir, env, opts) {
-  r <- output_result("html")
-  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-  file <- file.path(out_dir, "story.html")
-  res <- run_lumen_task("html", list(file = file, data_dir = data_dir), env, opts$timeout)
-  r[c("seconds", "error", "warnings", "messages")] <- res[c("seconds", "error", "warnings", "messages")]
-  r$findings <- run_findings(res, "html", opts$perf_limit)
-  if (is.null(res$error) && file.exists(file)) {
-    r$file <- file
-    r$bytes <- file.size(file)
-    pf <- payload_findings(extract_payload_json(read_text_file(file)), "html")
-    r$payload <- pf$payload
-    r$payload_bytes <- pf$bytes %||% NA_real_
-    r$findings <- rbind(r$findings, pf$findings)
-    if (!is.null(r$payload) && env$browser$backend != "none") {
-      r$browser <- browser_probe(file, env$browser, timeout = opts$browser_timeout, workdir = out_dir)
-      r$findings <- rbind(r$findings, probe_harness(r$browser, "html"), browser_findings(r$browser, "html", r$payload))
-    }
-  }
-  r$status <- status_of(r)
-  r
-}
-
 probe_harness <- function(pr, output) {
   C <- collector(output)
   if (!is.null(pr) && !isTRUE(pr$ok) && !isTRUE(pr$skipped)) C$add("HARNESS", "BROWSER-DRIVER", "A browser check did not run.", pr$harness_error)
@@ -195,6 +90,7 @@ probe_harness <- function(pr, output) {
 }
 
 status_of <- function(r) {
+  if (isTRUE(r$skipped)) return("skipped")
   f <- r$findings
   if (!is.null(r$error)) return("failed")
   if (any(f$severity == "ERROR")) return("errors")
@@ -231,67 +127,6 @@ detect_quarto <- function(mode = "auto", quarto_bin = NULL) {
                 note = "Quarto CLI not found: the Quarto template is rendered with rmarkdown + pandoc instead (same R chunks, not Quarto's HTML pipeline)"))
   }
   list(mode = "none", note = "neither the Quarto CLI nor rmarkdown + pandoc is available: Quarto output skipped")
-}
-
-run_output_quarto <- function(data_dir, out_dir, env, opts) {
-  r <- output_result("quarto")
-  q <- env$quarto
-  if (q$mode == "none") {
-    r$status <- "skipped"
-    r$notes <- q$note
-    return(r)
-  }
-  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-  tpl <- run_lumen_task("quarto_template", list(dir = out_dir), env, opts$timeout)
-  if (!is.null(tpl$error)) {
-    r$error <- paste("story_quarto():", tpl$error)
-    r$findings <- run_findings(tpl, "quarto")
-    r$status <- "failed"
-    return(r)
-  }
-  qmd <- file.path(out_dir, "lumen-story.qmd")
-  html <- file.path(out_dir, "lumen-story.html")
-  t0 <- Sys.time()
-  if (q$mode == "cli") {
-    pf <- file.path(out_dir, "params.yml")
-    writeLines(sprintf("data_dir: \"%s\"", gsub("\\\\", "/", normalizePath(data_dir, winslash = "/"))), pf)
-    log_out <- file.path(out_dir, "quarto-stdout.txt"); log_err <- file.path(out_dir, "quarto-stderr.txt")
-    old <- Sys.getenv(c("R_LIBS", "QUARTO_R"), unset = NA)
-    Sys.setenv(R_LIBS = paste(env$libs, collapse = .Platform$path.sep), QUARTO_R = R.home("bin"))
-    on.exit({
-      for (k in names(old)) if (is.na(old[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, stats::setNames(list(old[[k]]), k))
-    }, add = TRUE)
-    status <- suppressWarnings(system2(q$bin, c("render", shQuote(qmd), "--execute-params", shQuote(pf)),
-                                       stdout = log_out, stderr = log_err, timeout = opts$timeout))
-    r$seconds <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
-    err_txt <- if (file.exists(log_err)) readLines(log_err, warn = FALSE) else character(0)
-    if (!identical(as.integer(status), 0L) || !file.exists(html)) {
-      r$error <- sprintf("quarto render exited with status %s: %s", status,
-                         paste(utils::tail(err_txt[nzchar(trimws(err_txt))], 12), collapse = " | "))
-    }
-    warn_lines <- unique(trimws(grep("^\\s*(WARN|WARNING|Warning)", err_txt, value = TRUE)))
-    r$warnings <- warn_lines
-    r$messages <- utils::tail(err_txt, 30)
-  } else {
-    res <- run_lumen_task("quarto_rmarkdown", list(qmd = qmd, out = html, data_dir = data_dir), env, opts$timeout)
-    r[c("seconds", "error", "warnings", "messages")] <- res[c("seconds", "error", "warnings", "messages")]
-    r$notes <- q$note
-  }
-  r$findings <- run_findings(r, "quarto", opts$perf_limit)
-  if (is.null(r$error) && file.exists(html)) {
-    r$file <- html
-    r$bytes <- file.size(html)
-    pf <- payload_findings(extract_payload_json(read_text_file(html)), "quarto")
-    r$payload <- pf$payload
-    r$payload_bytes <- pf$bytes %||% NA_real_
-    r$findings <- rbind(r$findings, pf$findings)
-    if (!is.null(r$payload) && env$browser$backend != "none") {
-      r$browser <- browser_probe(html, env$browser, timeout = opts$browser_timeout, workdir = out_dir)
-      r$findings <- rbind(r$findings, probe_harness(r$browser, "quarto"), browser_findings(r$browser, "quarto", r$payload))
-    }
-  }
-  r$status <- status_of(r)
-  r
 }
 
 # ---- shiny -----------------------------------------------------------------------------------------------
@@ -331,124 +166,373 @@ reply_findings <- function(msg, output, what, err = NULL, seconds = NA_real_, pe
   list(findings = rbind(C$get(), pf$findings), payload = pf$payload, bytes = pf$bytes)
 }
 
-run_output_shiny <- function(data_dir, out_dir, env, opts, files) {
-  r <- output_result("shiny")
+
+# ---- in-process outputs (run inside a worker; W = the worker context, see R/worker.R) ------------------------
+
+fill_run <- function(r, res) {
+  r$seconds <- res$seconds
+  r$error <- res$error
+  r$warnings <- res$warnings
+  r$messages <- res$messages
+  r
+}
+
+# a story payload: a parsed list, or NULL (exact names: never a partial match)
+payload_of <- function(r) {
+  p <- r[["payload", exact = TRUE]]
+  if (is.list(p) && !inherits(p, "payload_error")) p else NULL
+}
+
+attach_payload <- function(r, json, output) {
+  pf <- payload_findings(json, output)
+  r["payload"] <- list(pf$payload)
+  r$json_bytes <- pf$bytes %||% NA_real_
+  r$findings <- rbind(r$findings, pf$findings)
+  r
+}
+
+out_html <- function(W, data_dir, out_dir) {
+  r <- output_result("html")
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  file <- file.path(out_dir, "story.html")
+  res <- capture_conditions(lumen::export_story_html(file, data_dir = data_dir, open = FALSE))
+  r <- fill_run(r, res)
+  r$findings <- run_findings(res, "html", W$cfg$perf_limit)
+  if (is.null(res$error) && file.exists(file)) {
+    r$file <- file
+    r$bytes <- file.size(file)
+    r <- attach_payload(r, extract_payload_json(read_text_file(file)), "html")
+  }
+  r
+}
+
+# the template's parameters as Quarto passes them: YAML defaults + data_dir
+quarto_params <- function(qmd, data_dir) {
+  p <- rmarkdown::yaml_front_matter(qmd)$params %||% list()
+  utils::modifyList(p, list(data_dir = normalizePath(data_dir, winslash = "/")))
+}
+
+out_quarto_knit <- function(W, data_dir, out_dir) {
+  r <- output_result("quarto")
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  tpl <- capture_conditions(lumen::story_quarto(out_dir, overwrite = TRUE))
+  if (!is.null(tpl$error)) {
+    r$error <- paste("story_quarto():", tpl$error)
+    r$findings <- run_findings(r, "quarto")
+    return(r)
+  }
+  qmd <- tpl$value
+  md <- file.path(out_dir, "lumen-story.md")
+  env <- new.env(parent = globalenv())
+  res <- capture_conditions({
+    env$params <- quarto_params(qmd, data_dir)
+    knitr::knit(qmd, output = md, envir = env, quiet = TRUE)
+  })
+  r <- fill_run(r, res)
+  r$notes <- "template knitted in the worker with its parameters (the R side of the Quarto output)"
+  r$findings <- run_findings(res, "quarto", W$cfg$perf_limit)
+  if (is.null(res$error) && file.exists(md)) r <- attach_payload(r, extract_payload_json(read_text_file(md)), "quarto")
+  r
+}
+
+out_quarto_cli <- function(W, data_dir, out_dir) {
+  r <- output_result("quarto-cli")
+  q <- W$quarto
+  if (q$mode == "none") {
+    r$notes <- q$note
+    r$skipped <- TRUE
+    return(r)
+  }
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  tpl <- capture_conditions(lumen::story_quarto(out_dir, overwrite = TRUE))
+  if (!is.null(tpl$error)) {
+    r$error <- paste("story_quarto():", tpl$error)
+    r$findings <- run_findings(r, "quarto-cli")
+    return(r)
+  }
+  qmd <- tpl$value
+  html <- file.path(out_dir, "lumen-story.html")
+  t0 <- Sys.time()
+  if (q$mode == "cli") {
+    pf <- file.path(out_dir, "params.yml")
+    writeLines(sprintf("data_dir: \"%s\"", normalizePath(data_dir, winslash = "/")), pf)
+    log_out <- file.path(out_dir, "quarto-stdout.txt")
+    log_err <- file.path(out_dir, "quarto-stderr.txt")
+    old <- Sys.getenv(c("R_LIBS", "QUARTO_R"), unset = NA)
+    Sys.setenv(R_LIBS = paste(W$libs, collapse = .Platform$path.sep), QUARTO_R = R.home("bin"))
+    on.exit(for (k in names(old)) if (is.na(old[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, stats::setNames(list(old[[k]]), k)), add = TRUE)
+    status <- suppressWarnings(system2(q$bin, c("render", shQuote(qmd), "--execute-params", shQuote(pf)),
+                                       stdout = log_out, stderr = log_err, timeout = W$cfg$timeout))
+    r$seconds <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+    err_txt <- if (file.exists(log_err)) readLines(log_err, warn = FALSE) else character(0)
+    if (!identical(as.integer(status), 0L) || !file.exists(html)) {
+      r$error <- sprintf("quarto render exited with status %s: %s", status, paste(utils::tail(err_txt[nzchar(trimws(err_txt))], 12), collapse = " | "))
+    }
+    r$warnings <- unique(trimws(grep("^\\s*(WARN|WARNING|Warning)", err_txt, value = TRUE)))
+    r$notes <- sprintf("quarto render (%s)", q$version %||% "Quarto CLI")
+  } else {
+    res <- capture_conditions({
+      rmd <- sub("\\.qmd$", ".Rmd", qmd)
+      file.copy(qmd, rmd, overwrite = TRUE)
+      fmt <- rmarkdown::html_document(self_contained = TRUE, theme = NULL, highlight = NULL, mathjax = NULL)
+      fmt$knitr$opts_chunk <- list(echo = FALSE, warning = FALSE, message = FALSE)
+      rmarkdown::render(rmd, output_format = fmt, output_file = basename(html), output_dir = out_dir,
+                        params = list(data_dir = normalizePath(data_dir, winslash = "/")), quiet = TRUE, envir = new.env(parent = globalenv()))
+    })
+    r <- fill_run(r, res)
+    r$notes <- q$note
+  }
+  r$findings <- run_findings(r, "quarto-cli", W$cfg$perf_limit)
+  if (is.null(r$error) && file.exists(html)) {
+    r$file <- html
+    r$bytes <- file.size(html)
+    r <- attach_payload(r, extract_payload_json(read_text_file(html)), "quarto-cli")
+  }
+  r
+}
+
+# The page the Shiny app serves, built by its own HTTP handler (no server needed)
+out_shiny_page <- function(W, data_dir) {
+  r <- output_result("shiny-page")
+  req <- list2env(list(REQUEST_METHOD = "GET", PATH_INFO = "/", QUERY_STRING = "", HTTP_HOST = "127.0.0.1:8765",
+                       SERVER_NAME = "127.0.0.1", SERVER_PORT = "8765", SCRIPT_NAME = "", rook.url_scheme = "http",
+                       HTTP_ACCEPT = "text/html,application/xhtml+xml", HTTP_ACCEPT_LANGUAGE = "en", HTTP_ACCEPT_ENCODING = "identity",
+                       HTTP_USER_AGENT = "Mozilla/5.0 (lumen-import-suite)", HTTP_CONNECTION = "keep-alive", REMOTE_ADDR = "127.0.0.1",
+                       HEADERS = list(host = "127.0.0.1:8765", accept = "text/html", `user-agent` = "Mozilla/5.0 (lumen-import-suite)")))
+  holder <- new.env()
+  res <- capture_conditions({
+    holder$app <- lumen::run_story(data_dir = data_dir)
+    holder$app$httpHandler(req)
+  })
+  r <- fill_run(r, res)
+  if (is.null(res$error) && is.null(res$value)) r$error <- "the app's HTTP handler returned nothing for GET /"
+  if (is.null(r$error) && !identical(as.integer(res$value$status), 200L)) {
+    body <- res$value$content
+    if (is.raw(body)) body <- rawToChar(body)
+    r$error <- sprintf("the app answered HTTP %s: %s", res$value$status, substr(paste(as.character(body), collapse = " "), 1, 200))
+  }
+  json <- NULL
+  if (is.null(r$error)) {
+    content <- res$value$content
+    if (is.raw(content)) content <- rawToChar(content)
+    content <- paste(as.character(content), collapse = "")
+    Encoding(content) <- "UTF-8"
+    json <- extract_payload_json(content)
+    if (is.null(json)) r$error <- sprintf("the page from the app's HTTP handler has no story data (%d characters)", nchar(content))
+  }
+  # If shiny's HTTP handler gives no story (its internals change between versions), build the page from the
+  # app's own UI function, the one run_story() serves, and say which way was used.
+  if (is.null(json)) {
+    via <- capture_conditions({
+      app <- holder$app %||% lumen::run_story(data_dir = data_dir)
+      ui <- environment(app$httpHandler)$ui
+      if (!is.function(ui)) stop("the app object has no UI function")
+      html <- htmltools::renderTags(if (length(formals(ui))) ui(req) else ui())$html
+      extract_payload_json(as.character(html))
+    })
+    if (!is.null(via$value)) {
+      r$notes <- c(r$notes, paste("built from the app's UI function; shiny's HTTP handler gave:", r$error %||% "no page"))
+      r$error <- NULL
+      json <- via$value
+    } else if (is.null(r$error)) {
+      r$error <- via$error %||% "no story data in the page"
+    }
+  }
+  r$findings <- run_findings(r, "shiny-page", W$cfg$perf_limit)
+  if (!is.null(json)) r <- attach_payload(r, json, "shiny-page")
+  r
+}
+
+# The session lumen's server gets in the tests: the messages it sends are recorded, the page's address
+# is localhost, and everything else (userData, onSessionEnded, ...) is shiny's own test session.
+stand_in_session <- function(session, record) {
+  s <- new.env(parent = emptyenv())
+  s$sendCustomMessage <- record
+  s$clientData <- list(url_hostname = "127.0.0.1", url_port = "8765", url_protocol = "http:", url_pathname = "/", url_search = "")
+  for (nm in setdiff(ls(session), ls(s))) local({
+    k <- nm
+    makeActiveBinding(k, function(v) {
+      if (missing(v)) return(get(k, envir = session))
+      # `session$userData$x <- 1` writes userData back: same object, nothing to do; otherwise pass it on
+      if (!identical(v, get(k, envir = session))) try(assign(k, v, envir = session), silent = TRUE)
+      invisible(v)
+    }, s)
+  })
+  class(s) <- c("suite_session", "environment")
+  s
+}
+
+# The app's server: the files uploaded, then the folder loaded (data_root = its parent).
+# lumen's server function runs under shiny::testServer() with a stand-in session that provides the two
+# things it uses (clientData$url_hostname, sendCustomMessage), so the test only relies on shiny's public
+# API and works whatever shiny's internal mock session looks like (it changed between shiny versions).
+# Locked apps (the page holds a stand-in, lock$server): before the password an upload (and a folder load)
+# must be refused, then a wrong password must be refused, then the right one must send the study (the
+# page's real data); the upload and the folder load follow.
+out_shiny_server <- function(W, data_dir, files, folder = TRUE, locked = FALSE) {
+  up <- output_result("shiny-upload")
+  fo <- output_result("shiny-folder")
+  pg <- NULL
+  box <- new.env()
+  box$msgs <- list()
+  record <- function(type, message) {
+    box$msgs[[length(box$msgs) + 1L]] <- list(type = type, ok = isTRUE(message$ok), message = message$message, json = message$json,
+                                              nonce = message$nonce)
+    invisible(NULL)
+  }
+  # the replies to one input (any message type: lumen's names may change)
+  send <- function(session, ...) {
+    n0 <- length(box$msgs)
+    t1 <- Sys.time()
+    session$setInputs(...)
+    list(msgs = if (length(box$msgs) > n0) box$msgs[(n0 + 1L):length(box$msgs)] else list(),
+         seconds = as.numeric(difftime(Sys.time(), t1, units = "secs")))
+  }
+  upload_input <- data.frame(name = basename(files), size = file.size(files), type = "", datapath = files, stringsAsFactors = FALSE)
+  pw <- W$lock$app %||% W$lock$story
+  res <- capture_conditions({
+    app <- lumen::run_story(data_dir = data_dir, data_root = dirname(data_dir))
+    lumen_server <- app$serverFuncSource()
+    if (!is.function(lumen_server)) stop("run_story() returned no server function")
+    shiny::testServer(function(input, output, session) {
+      lumen_server(input, output, stand_in_session(session, record))
+    }, {
+      if (locked) {
+        box$pre_upload <- send(session, lumen_story_files = upload_input)
+        if (folder) box$pre_folder <- send(session, lumen_story_request = list(action = "folder", path = data_dir, nonce = "suite-folder-0"))
+        if (!is.null(pw) && nzchar(pw)) {
+          box$wrong <- send(session, lumen_story_auth = list(password = paste0("suite-wrong-", sample.int(1e6, 1)), nonce = "suite-auth-0"))
+          box$auth <- send(session, lumen_story_auth = list(password = pw, nonce = "suite-auth-1"))
+        }
+      }
+      if (!locked || isTRUE(box$auth$msgs[[length(box$auth$msgs)]]$ok)) {
+        box$upload <- send(session, lumen_story_files = upload_input)
+        if (folder) box$folder <- send(session, lumen_story_request = list(action = "folder", path = data_dir, nonce = "suite-folder"))
+      }
+    })
+  })
+  if (!is.null(res$error)) {
+    up <- fill_run(up, res)
+    up$findings <- run_findings(res, "shiny-upload")
+    return(list(upload = up, folder = if (folder) fo))
+  }
+  last <- function(x) if (length(x$msgs)) x$msgs[[length(x$msgs)]]
+  lockf <- new_findings()
+  extra <- new_findings()
+  if (locked) {
+    C <- collector("shiny-page")
+    pre <- last(box$pre_upload)
+    if (isTRUE(pre$ok) && !is.null(pre$json)) C$add("ERROR", "LOCK-BYPASS", "Files could be uploaded to the locked app without the password: the study was sent back.")
+    pf <- last(box$pre_folder)
+    if (isTRUE(pf$ok) && !is.null(pf$json)) C$add("ERROR", "LOCK-BYPASS", "A folder could be loaded in the locked app without the password: the study was sent back.")
+    if (is.null(pw) || !nzchar(pw)) {
+      C$add("HARNESS", "LOCK-NO-PASSWORD", "The app is locked and the suite has no password (--password=): upload and folder load not checked.")
+    } else {
+      wr <- last(box$wrong)
+      if (isTRUE(wr$ok)) C$add("ERROR", "LOCK-WRONG-ACCEPTED", "The locked app accepted a wrong password and sent the study.")
+      else if (is.null(wr)) C$add("WARNING", "LOCK-WRONG-SILENT", "The locked app did not answer a wrong password.")
+      au <- last(box$auth)
+      if (is.null(au)) C$add("ERROR", "LOCK-UNLOCK", "The locked app did not answer the password.")
+      else if (!isTRUE(au$ok)) C$add("ERROR", "LOCK-UNLOCK", "The locked app refused the password.", au$message)
+      else {
+        pf2 <- payload_findings(au$json, "shiny-page")
+        extra <- pf2$findings
+        pg <- list(payload = pf2$payload, bytes = pf2$bytes, seconds = box$auth$seconds)
+      }
+    }
+    lockf <- rbind(C$get(), extra)
+  }
+  up$warnings <- fo$warnings <- res$warnings
+  up$seconds <- box$upload$seconds %||% NA_real_
+  fo$seconds <- box$folder$seconds %||% NA_real_
+  if (is.null(box$upload)) {
+    up$notes <- "not run: the app stayed locked"
+    up$skipped <- TRUE
+    if (folder) { fo$notes <- up$notes; fo$skipped <- TRUE }
+    return(list(upload = up, folder = if (folder) fo, page = pg, lock = lockf))
+  }
+  rf <- reply_findings(last(box$upload), "shiny-upload", "Upload of the files (app server)",
+                       seconds = up$seconds, perf_limit = W$cfg$perf_limit)
+  up$findings <- rbind(run_findings(list(warnings = res$warnings), "shiny-upload"), rf$findings)
+  up["payload"] <- list(rf$payload)
+  up$json_bytes <- rf$bytes %||% NA_real_
+  if (!folder) return(list(upload = up, page = pg, lock = lockf))
+  rf <- reply_findings(last(box$folder), "shiny-folder", "Loading the folder (app server, data_root)",
+                       seconds = fo$seconds, perf_limit = W$cfg$perf_limit)
+  fo$findings <- rf$findings
+  fo["payload"] <- list(rf$payload)
+  fo$json_bytes <- rf$bytes %||% NA_real_
+  list(upload = up, folder = fo, page = pg, lock = lockf)
+}
+
+# The app served on localhost and used through a browser: page, upload, folder
+out_shiny_live <- function(W, data_dir, out_dir, files) {
+  r <- output_result("shiny-live")
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  if (!W$bc$backend %in% c("chromote", "playwright")) {
+    r$notes <- "not run: needs chromote or playwright"
+    r$skipped <- TRUE
+    return(r)
+  }
   t_all <- Sys.time()
-  browser_upload_done <- FALSE
-  # 1. live app: page load, then upload and folder through the page
   port <- free_port()
   url <- sprintf("http://127.0.0.1:%d/", port)
-  log_out <- file.path(out_dir, "shiny-stdout.txt"); log_err <- file.path(out_dir, "shiny-stderr.txt")
-  proc <- tryCatch(callr::r_bg(shiny_app_process, args = list(libs = env$libs, data_dir = data_dir, port = port, max_mb = opts$max_upload_mb),
-                               libpath = env$libs, user_profile = FALSE, stdout = log_out, stderr = log_err, supervise = TRUE),
+  log_out <- file.path(out_dir, "shiny-stdout.txt")
+  log_err <- file.path(out_dir, "shiny-stderr.txt")
+  proc <- tryCatch(callr::r_bg(shiny_app_process, args = list(libs = W$libs, data_dir = data_dir, port = port, max_mb = W$cfg$max_upload_mb),
+                               libpath = W$libs, user_profile = FALSE, stdout = log_out, stderr = log_err, supervise = TRUE),
                    error = function(e) e)
   if (inherits(proc, "error")) {
     r$error <- paste("could not start the app:", conditionMessage(proc))
+    r$findings <- run_findings(r, "shiny-live")
+    return(r)
+  }
+  on.exit(try(proc$kill(), silent = TRUE), add = TRUE)
+  up <- FALSE
+  t0 <- Sys.time()
+  while (as.numeric(difftime(Sys.time(), t0, units = "secs")) < W$cfg$startup_timeout) {
+    if (!proc$is_alive()) break
+    if (!is.null(http_get(paste0(url, "shared/shiny.min.js"), timeout = 5)) || !is.null(http_get(paste0(url, "shared/shiny.js"), timeout = 5))) {
+      up <- TRUE
+      break
+    }
+    Sys.sleep(0.2)
+  }
+  if (!up) {
+    r$error <- sprintf("the app did not start within %d s%s", W$cfg$startup_timeout, if (!proc$is_alive()) " (process exited)" else "")
   } else {
-    on.exit(try(proc$kill(), silent = TRUE), add = TRUE)
-    up <- FALSE
-    t0 <- Sys.time()
-    while (as.numeric(difftime(Sys.time(), t0, units = "secs")) < opts$startup_timeout) {
-      if (!proc$is_alive()) break
-      if (!is.null(http_get(paste0(url, "shared/shiny.min.js"), timeout = 5)) || !is.null(http_get(paste0(url, "shared/shiny.js"), timeout = 5))) { up <- TRUE; break }
-      Sys.sleep(0.5)
+    # replies and the page get bounded waits, so a page that never answers cannot use up the study's time
+    pr <- browser_client_probe(W$bc, url, W$cfg$probe_mode, upload_files = files, folder_path = data_dir, return_payload = TRUE,
+                               timeout = min(W$cfg$browser_timeout, 120), reply_timeout = min(W$cfg$browser_timeout, 60),
+                               password = W$lock$app %||% W$lock$story)
+    r$browser <- pr
+    r$findings <- probe_harness(pr, "shiny-live")
+    if (isTRUE(pr$ok)) {
+      r$seconds <- pr$load_s %||% NA_real_
+      r <- attach_payload(r, pr$page_json, "shiny-live")
+      # a locked page holds a stand-in; the study comes from the server once the password is entered
+      standin <- payload_of(r)
+      if (isTRUE(standin$meta$lock$server)) {
+        r$findings <- rbind(r$findings, check_lock(standin, "shiny-live", W$lock, W$real_ids, pr$page_json))
+        r["payload"] <- list(NULL)
+        if (!is.null(pr$auth_json)) r <- attach_payload(r, pr$auth_json, "shiny-live")
+        r$notes <- c(r$notes, "locked page: the study was sent by the app after the password")
+      }
+      r$findings <- rbind(r$findings, lock_browser_findings(pr$main$lock, "shiny-live"))
+      if (!is.null(payload_of(r))) r$findings <- rbind(r$findings, browser_findings(pr, "shiny-live", payload_of(r)))
+      for (kind in c("upload", "folder")) {
+        what <- if (kind == "upload") "Uploading the files through the page" else "Loading the folder from the page"
+        rf <- reply_findings(pr[[paste0(kind, "_msg")]], "shiny-live", what, pr[[paste0(kind, "_error")]], pr[[paste0(kind, "_s")]] %||% NA,
+                             W$cfg$perf_limit)
+        r$findings <- rbind(r$findings, rf$findings,
+                            if (!is.null(rf$payload)) browser_findings(pr, "shiny-live", rf$payload, paste0("after_", kind)))
+        r$live[[kind]] <- rf$payload
+      }
     }
-    if (!up) {
-      r$error <- sprintf("the app did not start within %d s%s", opts$startup_timeout, if (!proc$is_alive()) " (process exited)" else "")
-    } else {
-      ui <- output_result("shiny-ui")
-      full_browser <- env$browser$backend %in% c("chromote", "playwright")
-      pr <- NULL
-      page_json <- NULL
-      if (full_browser) {
-        # the browser opens the page (the app builds the story for it), uploads the files and loads the folder
-        pr <- browser_probe(url, env$browser, upload_files = if (isTRUE(opts$shiny_upload)) files,
-                            folder_path = if (isTRUE(opts$shiny_folder)) data_dir, timeout = opts$browser_timeout,
-                            workdir = out_dir, return_payload = TRUE)
-        ui$browser <- pr
-        ui$findings <- probe_harness(pr, "shiny-ui")
-        if (isTRUE(pr$ok)) { page_json <- pr$page_json; ui$seconds <- pr$load_s %||% NA_real_ }
-      }
-      if (is.null(page_json)) {
-        t1 <- Sys.time()
-        page_json <- extract_payload_json(http_get(url, timeout = opts$timeout))
-        ui$seconds <- as.numeric(difftime(Sys.time(), t1, units = "secs"))
-        if (!full_browser) ui$notes <- c(ui$notes, "page not probed in a browser (needs chromote or playwright)")
-      }
-      pf <- payload_findings(page_json, "shiny-ui")
-      ui$payload <- pf$payload
-      ui$payload_bytes <- pf$bytes %||% NA_real_
-      ui$findings <- rbind(ui$findings, pf$findings)
-      if (isTRUE(ui$seconds > opts$perf_limit)) {
-        C <- collector("shiny-ui")
-        C$add("ATTENTION", "PERF-SLOW", sprintf("Opening the story page took %s (the app reads the study on every page load).", fmt_secs(ui$seconds)))
-        ui$findings <- rbind(ui$findings, C$get())
-      }
-      if (!is.null(ui$payload) && isTRUE(pr$ok)) {
-        ui$findings <- rbind(ui$findings, browser_findings(pr, "shiny-ui", ui$payload))
-        if (isTRUE(opts$shiny_upload) && length(files)) {
-          u <- output_result("shiny-upload")
-          u$seconds <- pr$upload_s %||% NA_real_
-          rf <- reply_findings(pr$upload_msg, "shiny-upload", "Uploading the files through the page", pr$upload_error, u$seconds, opts$perf_limit)
-          u$payload <- rf$payload
-          u$payload_bytes <- rf$bytes %||% NA_real_
-          u$findings <- rbind(rf$findings, if (!is.null(rf$payload)) browser_findings(pr, "shiny-upload", rf$payload, "after_upload"))
-          u$status <- status_of(u)
-          r$sub[["shiny-upload"]] <- u
-          browser_upload_done <- !is.null(rf$payload)
-        }
-        if (isTRUE(opts$shiny_folder)) {
-          f <- output_result("shiny-folder")
-          f$seconds <- pr$folder_s %||% NA_real_
-          rf <- reply_findings(pr$folder_msg, "shiny-folder", "Loading the folder from the page", pr$folder_error, f$seconds, opts$perf_limit)
-          f$payload <- rf$payload
-          f$payload_bytes <- rf$bytes %||% NA_real_
-          f$findings <- rbind(rf$findings, if (!is.null(rf$payload)) browser_findings(pr, "shiny-folder", rf$payload, "after_folder"))
-          f$status <- status_of(f)
-          r$sub[["shiny-folder"]] <- f
-        }
-      }
-      ui$status <- status_of(ui)
-      r$sub <- c(list(`shiny-ui` = ui), r$sub)
-    }
-    try(proc$kill(), silent = TRUE)
-    Sys.sleep(0.3)
-    lines <- c(if (file.exists(log_err)) readLines(log_err, warn = FALSE), if (file.exists(log_out)) readLines(log_out, warn = FALSE))
-    r$messages <- utils::tail(lines, 40)
-    r$findings <- rbind(r$findings, shiny_log_findings(lines, "shiny"))
   }
-  if (!is.null(r$error)) r$findings <- rbind(r$findings, run_findings(r, "shiny"))
-  # 2. server logic without a browser: upload (unless the browser already uploaded) + folder with
-  #    data_root = the study folder's parent (the configuration for apps on a server)
-  if (isTRUE(opts$shiny_server)) {
-    files_srv <- if (browser_upload_done) character(0) else files
-    res <- run_lumen_task("shiny_server", list(data_dir = data_dir, data_root = dirname(data_dir), files = files_srv), env, opts$timeout)
-    s <- output_result("shiny-server")
-    s[c("seconds", "error", "warnings", "messages")] <- res[c("seconds", "error", "warnings", "messages")]
-    s$findings <- run_findings(res, "shiny-server", opts$perf_limit)
-    if (is.null(res$error)) {
-      msgs <- res$value$msgs
-      if (length(files_srv)) {
-        rf <- reply_findings(if (length(msgs) >= 1) msgs[[1]], "shiny-server", "Upload (server test)", seconds = res$value$upload_s, perf_limit = opts$perf_limit)
-        s$findings <- rbind(s$findings, rf$findings)
-        s$payload <- rf$payload
-        s$payload_bytes <- rf$bytes %||% NA_real_
-      }
-      rf2 <- reply_findings(if (length(files_srv)) { if (length(msgs) >= 2) msgs[[2]] } else if (length(msgs)) msgs[[1]], "shiny-server",
-                            "Folder load (server test, data_root)", seconds = res$value$folder_s, perf_limit = opts$perf_limit)
-      s$findings <- rbind(s$findings, rf2$findings)
-      if (is.null(s$payload)) {
-        s$payload <- rf2$payload
-        s$payload_bytes <- rf2$bytes %||% NA_real_
-      } else s$payload_folder <- rf2$payload
-      s$notes <- c(s$notes, if (length(files_srv)) "upload + folder (data_root)" else "folder (data_root); upload covered by the browser")
-    }
-    s$status <- status_of(s)
-    r$sub[["shiny-server"]] <- s
-  }
+  try(proc$kill(), silent = TRUE)
+  lines <- c(if (file.exists(log_err)) readLines(log_err, warn = FALSE), if (file.exists(log_out)) readLines(log_out, warn = FALSE))
+  r$findings <- rbind(r$findings, shiny_log_findings(lines, "shiny-live"), if (!is.null(r$error)) run_findings(r, "shiny-live"))
   r$seconds <- as.numeric(difftime(Sys.time(), t_all, units = "secs"))
-  r$findings <- rbind(r$findings, do.call(rbind, c(list(new_findings()), lapply(r$sub, `[[`, "findings"))))
-  r$status <- status_of(r)
   r
 }

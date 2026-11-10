@@ -44,8 +44,7 @@ the data (\code{data_dir}, or \code{source}, \code{synthetic} and \code{parquet_
 
 \item{open}{Open the file in the browser afterwards?}
 
-\item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes},
-\code{password}: the file opens with a password box, \code{"health"} by default).}
+\item{...}{Further arguments to \code{\link[=story_data]{story_data()}} (e.g. \code{title}, \code{notes}).}
 }
 \value{
 Invisibly, the path of the written file.

@@ -12,6 +12,6 @@ inst/doc
 docs/
 __MACOSX/
 ._*
+
 # import suite: run results and private lumen builds (the catalog is kept)
 import-suite/results/
-rsconnect

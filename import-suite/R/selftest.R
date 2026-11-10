@@ -6,7 +6,7 @@
 
 suite_selftest <- function(study = NULL, format = "parquet", lumen = "source", out_dir = NULL) {
   sdir <- normalizePath(suite_dir(), winslash = "/")
-  project <- normalizePath(file.path(sdir, ".."), winslash = "/")
+  project <- suite_project(sdir)
   out_dir <- out_dir %||% file.path(sdir, "results")
   catalog <- read_catalog(file.path(sdir, "catalog", "lumen_study_catalog.parquet"))
   # a study with every part the checks look at: ADTTE, ADRS, ADAE, ADLB, ...
@@ -21,12 +21,18 @@ suite_selftest <- function(study = NULL, format = "parquet", lumen = "source", o
   spec <- as.list(catalog[match(study, catalog$study_id), ])
   suite_log("Self-test on ", study, " (", spec$study_name, "), ", format)
   env <- prepare_environment(list(lumen = lumen, out_dir = out_dir, browser = "none", outputs = "html", formats = format), project, out_dir)
+  tmp <- tempfile("selftest-")
+  # the worker code, run in this session
+  info <- worker_init(list(id = 0L, suite_dir = sdir, files = character(0), libs = env$libs, run_dir = tmp,
+                           cfg = list(perf_limit = Inf, timeout = 600), quarto = list(mode = "none"), browser = list(backend = "none")))
+  W <- get(".W", envir = globalenv())
   gen <- generate_study(spec, 150)
-  dir <- file.path(tempfile("selftest-"), "data")
+  dir <- file.path(tmp, "data")
   write_study_files(gen$datasets, dir, format, spec, gen$truth)
-  res <- run_output_html(dir, file.path(dirname(dir), "out"), env, list(timeout = 600, perf_limit = 1e9))
-  if (is.null(res$payload)) stop("Self-test: lumen produced no payload: ", res$error %||% "unknown")
-  p0 <- res$payload
+  res <- out_html(W, dir, file.path(tmp, "out"))
+  if (is.null(payload_of(res))) stop("Self-test: lumen produced no payload: ", res$error %||% "unknown")
+  p0 <- payload_of(res)
+  env$cfg <- info$env_cfg
   base <- check_payload(p0, gen, spec, env$cfg, "selftest", format)
   mismatch_codes <- c("N-SUBJECTS", "SUBJECT-IDS", "ARMS-SET", "ARM-ASSIGNMENT", "POP-SAFETY", "POP-ITT", "VAR-VALUES", "TTE-COUNTS",
                       "TTE-TIMES", "TTE-UNIT", "RSP-COUNTS", "AE-COUNT", "AE-GRADE", "AE-SERIOUS", "AE-RELATED", "AE-TERMS",
@@ -91,8 +97,24 @@ suite_selftest <- function(study = NULL, format = "parquet", lumen = "source", o
     cf2 <- check_cross_format(p0, pC)
     record("detects: format-dependent event counts", "CROSS-FORMAT-NUMBERS" %in% cf2$code)
   }
+  # password lock: a page locked with another password, and a locked Shiny page holding the real study
+  lc <- list(feature = TRUE, story = "suite-pw", app = "suite-pw", source = "selftest")
+  salt <- "0123456789abcdef"
+  h <- sha256_hex(paste0(salt, ":suite-pw"))
+  if (!is.null(h)) {
+    pL <- p0; pL$meta$lock <- list(salt = salt, hash = h)
+    cl <- check_lock(pL, "html", lc)
+    record("clean lock: no error or warning", !any(cl$severity %in% c("ERROR", "WARNING")))
+    pL$meta$lock$hash <- sha256_hex(paste0(salt, ":another"))
+    record("detects: page locked with another password", "LOCK-PASSWORD" %in% check_lock(pL, "html", lc)$code)
+  }
+  pS <- p0; pS$meta$lock <- list(server = TRUE)
+  record("detects: locked Shiny page holding the study", "LOCK-LEAK" %in% check_lock(pS, "shiny-page", lc, gen$datasets$ADSL$USUBJID)$code)
+  pU <- p0; pU$meta$lock <- NULL
+  record("detects: page not locked although a password is set", "LOCK-MISSING" %in% check_lock(pU, "html", lc)$code)
+  record("detects: wrong password accepted in the browser", "LOCK-WRONG-ACCEPTED" %in% lock_browser_findings(list(locked = TRUE, wrong = "opened"), "html")$code)
   out <- do.call(rbind, results)
-  unlink(dirname(dir), recursive = TRUE)
+  unlink(tmp, recursive = TRUE)
   suite_log(sprintf("Self-test: %d of %d checks passed", sum(out$ok), nrow(out)))
   invisible(out)
 }

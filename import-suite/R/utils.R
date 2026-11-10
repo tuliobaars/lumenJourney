@@ -200,3 +200,60 @@ md_table <- function(df) {
   rows <- apply(df, 1, function(r) paste0("| ", paste(md_escape(r), collapse = " | "), " |"))
   paste(c(head, sep, rows), collapse = "\n")
 }
+
+# ---- platform ----------------------------------------------------------------------------------------
+
+os_name <- function() {
+  s <- Sys.info()[["sysname"]]
+  switch(s, Darwin = "macOS", s)
+}
+
+# macOS: R started from RStudio passes Malloc* debugging variables to every child process, which then
+# print "MallocStackLogging: can't turn off malloc stack logging..." at start. The suite starts many
+# children (workers, browsers, Quarto): clear them once, before any child starts.
+suite_platform_setup <- function() {
+  if (identical(os_name(), "macOS")) {
+    mv <- grep("^Malloc", names(Sys.getenv()), value = TRUE)
+    if (length(mv)) Sys.unsetenv(mv)
+    # MallocNanoZone (set by some apps and IDEs) is harmless; only the stack-logging switches print the
+    # "recording malloc ... stack logs" lines and slow programs down
+    mv <- grep("^MallocStackLogging", mv, value = TRUE)
+    if (length(mv)) {
+      # said once per R session: the "recording malloc (and VM allocation) stack logs" lines come from the shell setup
+      if (!isTRUE(getOption("lumen.suite.malloc_note"))) {
+        options(lumen.suite.malloc_note = TRUE)
+        message(sprintf(paste0("Note: your shell sets %s (macOS memory debugging: the 'recording malloc ... stack logs' lines; it slows every ",
+                               "program and writes logs to /private/tmp). The suite turns it off for its own processes. To turn it off ",
+                               "everywhere, remove it from ~/.zshrc or ~/.zprofile (or run: unset %s)."), toString(mv), paste(mv, collapse = " ")))
+      }
+    }
+  }
+  invisible(TRUE)
+}
+
+total_memory_gb <- function() {
+  os <- os_name()
+  out <- tryCatch({
+    if (os == "Linux" && file.exists("/proc/meminfo")) {
+      x <- grep("^MemTotal", readLines("/proc/meminfo", n = 5), value = TRUE)
+      as.numeric(gsub("[^0-9]", "", x)) / 1024^2
+    } else if (os == "macOS") {
+      as.numeric(suppressWarnings(system2("/usr/sbin/sysctl", c("-n", "hw.memsize"), stdout = TRUE, stderr = FALSE))[1]) / 1024^3
+    } else NA_real_
+  }, error = function(e) NA_real_)
+  if (length(out) != 1 || !is.finite(out)) NA_real_ else out
+}
+
+cpu_cores <- function() {
+  n <- tryCatch(parallel::detectCores(logical = TRUE), error = function(e) NA_integer_)
+  if (is.na(n) || n < 1) 2L else as.integer(n)
+}
+
+# The lumen project tested: the folder above import-suite, or another checkout given with
+# --project=PATH (option lumen.suite.project), e.g. to compare two versions of lumen
+suite_project <- function(sdir = suite_dir()) {
+  p <- getOption("lumen.suite.project") %||% Sys.getenv("LUMEN_SUITE_PROJECT", "")
+  if (!nzchar(p)) p <- file.path(sdir, "..")
+  if (!file.exists(file.path(p, "DESCRIPTION"))) stop("No lumen project (DESCRIPTION) in ", normalizePath(p, mustWork = FALSE), call. = FALSE)
+  normalizePath(p, winslash = "/")
+}
