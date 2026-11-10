@@ -1,6 +1,6 @@
-Package: lumen
+Package: lumenJourney
 Title: Integrated Clinical Trial Analysis App Built on 'teal'
-Version: 0.2.0
+Version: 0.3.0
 Authors@R:
     person("Tulio", "Author", email = "tulio@example.com", role = c("aut", "cre"))
 Description: Combines the exploratory, safety and efficacy 'teal.gallery'
