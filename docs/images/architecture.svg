@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 650" width="1200" height="650" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <radialGradient id="bg" cx="0.72" cy="0.06" r="1.1">
+      <stop offset="0" stop-color="#14233d"/>
+      <stop offset="0.6" stop-color="#0b0d13"/>
+    </radialGradient>
+    <linearGradient id="logo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2997ff"/>
+      <stop offset="1" stop-color="#34d399"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#2997ff"/>
+    </marker>
+    <marker id="arrowMint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/>
+    </marker>
+    <style>
+      .title { font-size: 26px; font-weight: 800; fill: #eef0f6; letter-spacing: -0.02em; }
+      .sub { font-size: 13.5px; fill: #9aa3b8; }
+      .panel-title { font-size: 13.5px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; }
+      .card { fill: #141824; stroke: rgba(255,255,255,0.10); stroke-width: 1; }
+      .h { font-size: 14px; font-weight: 750; fill: #eef0f6; }
+      .t { font-size: 11.8px; fill: #b8bfd0; }
+      .f { font-size: 10.5px; fill: #7d869b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .num { font-size: 12.5px; font-weight: 800; fill: #0b0d13; }
+      .lab { font-size: 11.5px; font-weight: 700; fill: #60a5fa; }
+      .labg { font-size: 11px; font-weight: 600; fill: #9aa3b8; }
+      .flowBlue { stroke: #2997ff; stroke-width: 2.1; fill: none; }
+      .flowMint { stroke: #34d399; stroke-width: 2.1; fill: none; }
+      .flowViolet { stroke: #a78bfa; stroke-width: 2.1; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="650" fill="url(#bg)"/>
+
+  <!-- Header -->
+  <rect x="30" y="24" width="38" height="38" rx="10" fill="url(#logo)"/>
+  <circle cx="43" cy="48" r="3.2" fill="#0b0d13"/>
+  <circle cx="49" cy="40" r="3.2" fill="#0b0d13"/>
+  <circle cx="56" cy="36" r="3.2" fill="#0b0d13"/>
+  <path d="M43 48 L49 40 L56 36" fill="none" stroke="#0b0d13" stroke-width="2" stroke-linecap="round"/>
+  <text x="80" y="45" class="title">How lumenJourney works</text>
+  <text x="80" y="66" class="sub">One validated CDISC ADaM pipeline powers both an analyst teal workbench and a scroll-driven study story</text>
+
+  <!-- Column 1: ADaM Data Sources -->
+  <rect x="30" y="102" width="218" height="402" rx="18" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.10)"/>
+  <text x="48" y="130" class="panel-title" fill="#cfd5e4">CDISC ADaM Inputs</text>
+
+  <rect x="46" y="148" width="186" height="84" rx="11" class="card"/>
+  <text x="58" y="172" class="h">Your Trial Data</text>
+  <text x="58" y="191" class="t">ADSL, ADAE, ADTTE, ADRS</text>
+  <text x="58" y="208" class="t">parquet · sas · xpt · csv</text>
+  <text x="58" y="224" class="f">data_dir = "path/to/adam"</text>
+
+  <rect x="46" y="246" width="186" height="84" rx="11" class="card"/>
+  <text x="58" y="270" class="h">Bundled CDISC</text>
+  <text x="58" y="289" class="t">random.cdisc.data trials</text>
+  <text x="58" y="306" class="t">ready on first launch</text>
+  <text x="58" y="322" class="f">source = "bundled"</text>
+
+  <rect x="46" y="344" width="186" height="142" rx="11" fill="rgba(41,151,255,0.08)" stroke="#2997ff" stroke-opacity="0.5"/>
+  <text x="58" y="368" class="h">Study Setup Panel</text>
+  <text x="58" y="388" class="t">6 disease areas (oncology,</text>
+  <text x="58" y="405" class="t">cardiology, neurology…)</text>
+  <text x="58" y="422" class="t">2–4 arms · N pts · seed</text>
+  <text x="58" y="439" class="t">~0.2 s browser rebuild</text>
+  <text x="58" y="468" class="f">story_setup()</text>
+
+  <!-- Column 2: Validated Clinical Pipeline -->
+  <rect x="290" y="102" width="398" height="402" rx="18" fill="rgba(41,151,255,0.07)" stroke="#2997ff" stroke-opacity="0.55"/>
+  <text x="312" y="130" class="panel-title" fill="#60a5fa">Validated R Pipeline  ·  lumen</text>
+
+  <g>
+    <rect x="310" y="146" width="358" height="74" rx="12" class="card"/>
+    <circle cx="334" cy="183" r="13" fill="#60a5fa"/><text x="334" y="187.5" class="num" text-anchor="middle">1</text>
+    <text x="356" y="170" class="h">Ingest &amp; Data Contract</text>
+    <text x="356" y="189" class="t">verify ADaM tables, columns &amp; defaults</text>
+    <text x="356" y="207" class="f">ingest_adam() · validate_adam()</text>
+  </g>
+
+  <g>
+    <rect x="310" y="232" width="358" height="74" rx="12" class="card"/>
+    <circle cx="334" cy="269" r="13" fill="#60a5fa"/><text x="334" y="273.5" class="num" text-anchor="middle">2</text>
+    <text x="356" y="256" class="h">Preprocess &amp; Populations</text>
+    <text x="356" y="275" class="t">SAFFL safety · ITTFL efficacy · AE labels</text>
+    <text x="356" y="293" class="f">preprocess_adam() · inst/templates/</text>
+  </g>
+
+  <g>
+    <rect x="310" y="318" width="358" height="74" rx="12" class="card"/>
+    <circle cx="334" cy="355" r="13" fill="#34d399"/><text x="334" y="359.5" class="num" text-anchor="middle">3</text>
+    <text x="356" y="342" class="h">Auto-Invalidating Cache</text>
+    <text x="356" y="361" class="t">memory → disk cache keyed on code &amp; data</text>
+    <text x="356" y="379" class="f">load_lumen_data() · lumen_clear_cache()</text>
+  </g>
+
+  <g>
+    <rect x="310" y="404" width="358" height="82" rx="12" class="card"/>
+    <circle cx="334" cy="445" r="13" fill="#a78bfa"/><text x="334" y="449.5" class="num" text-anchor="middle">4</text>
+    <text x="356" y="428" class="h">Dual Output Packaging</text>
+    <text x="356" y="447" class="t">reproducible teal_data + join keys, or</text>
+    <text x="356" y="465" class="t">host-safe JSON bundle for Study Story</text>
+    <text x="356" y="481" class="f">build_lumen_teal_data() · export_story_html()</text>
+  </g>
+
+  <path d="M489 220 v12" class="flowBlue" marker-end="url(#arrowBlue)"/>
+  <path d="M489 306 v12" class="flowBlue" marker-end="url(#arrowBlue)"/>
+  <path d="M489 392 v12" class="flowMint" marker-end="url(#arrowMint)"/>
+
+  <!-- Column 3: Two Experiences -->
+  <rect x="768" y="102" width="402" height="402" rx="18" fill="rgba(167,139,250,0.07)" stroke="#a78bfa" stroke-opacity="0.55"/>
+  <text x="790" y="130" class="panel-title" fill="#c4b5fd">Two Audiences  ·  Same Numbers</text>
+
+  <rect x="788" y="148" width="362" height="196" rx="12" fill="rgba(41,151,255,0.08)" stroke="#2997ff" stroke-opacity="0.55"/>
+  <text x="804" y="174" class="h">The Study Story  (Taiga Lumen)</text>
+  <text x="804" y="195" class="t">• Scroll-driven narrative: who enrolled,</text>
+  <text x="804" y="213" class="t">  did it work, was it safe — dark &amp; light</text>
+  <text x="804" y="231" class="t">• Every dot is a patient; click for record</text>
+  <text x="804" y="249" class="t">• Live browser stats: KM, Cox, log-rank,</text>
+  <text x="804" y="267" class="t">  Wilson / Newcombe CIs update on filter</text>
+  <text x="804" y="285" class="t">• Study Setup reshapes scenarios live</text>
+  <text x="804" y="324" class="f">run_story() · app_story.R</text>
+
+  <rect x="788" y="358" width="362" height="128" rx="12" class="card"/>
+  <text x="804" y="384" class="h">Clinical Analyst Workbench  (teal)</text>
+  <text x="804" y="405" class="t">• Exploratory, Safety &amp; Efficacy modules</text>
+  <text x="804" y="423" class="t">• Module filters, variable browser, dark mode</text>
+  <text x="804" y="441" class="t">• “Show R code” reproduces every table</text>
+  <text x="804" y="468" class="f">run_app() · app.R</text>
+
+  <!-- Inter-column arrows -->
+  <path d="M248 268 H290" class="flowBlue" marker-end="url(#arrowBlue)"/>
+  <path d="M688 260 H768" class="flowViolet" marker-end="url(#arrowViolet)"/>
+  <text x="728" y="246" class="lab" text-anchor="middle">story JSON</text>
+  <path d="M688 430 H768" class="flowBlue" marker-end="url(#arrowBlue)"/>
+  <text x="728" y="416" class="labg" text-anchor="middle">teal_data</text>
+
+  <!-- Bottom Delivery Panel -->
+  <rect x="30" y="542" width="1140" height="86" rx="18" fill="rgba(52,211,153,0.08)" stroke="#34d399" stroke-opacity="0.6"/>
+  <text x="52" y="570" class="panel-title" fill="#6ee7b7">Publish Anywhere  ·  Taiga Triple Delivery + Journal PDF</text>
+
+  <rect x="52" y="581" width="262" height="34" rx="8" class="card"/>
+  <text x="183" y="602" class="t" text-anchor="middle"><tspan fill="#eef0f6" font-weight="700">Shiny App</tspan> · run_story() + upload</text>
+
+  <rect x="328" y="581" width="268" height="34" rx="8" class="card"/>
+  <text x="462" y="602" class="t" text-anchor="middle"><tspan fill="#eef0f6" font-weight="700">Quarto Report</tspan> · story_quarto()</text>
+
+  <rect x="610" y="581" width="268" height="34" rx="8" class="card"/>
+  <text x="744" y="602" class="t" text-anchor="middle"><tspan fill="#eef0f6" font-weight="700">Offline HTML</tspan> · export_story_html()</text>
+
+  <rect x="892" y="581" width="256" height="34" rx="8" class="card"/>
+  <text x="1020" y="602" class="t" text-anchor="middle"><tspan fill="#eef0f6" font-weight="700">Journal PDF</tspan> · export_story_pdf()</text>
+
+  <path d="M969 504 v38" class="flowMint" marker-end="url(#arrowMint)"/>
+</svg>
