@@ -9,7 +9,6 @@ renv/*
 inst/doc
 /doc/
 /Meta/
-docs/
 __MACOSX/
 ._*
 

@@ -48,6 +48,28 @@ intervals) and checked against independent references. See `vignette("story")`.
 |---|---|---|
 | ![Journey (RESOLVE-RA, 4 arms)](man/figures/story-journey.png) | ![Efficacy (CARDIA-HF)](man/figures/story-efficacy.png) | ![Study setup](man/figures/story-setup.png) |
 
+<!-- taiga:begin -->
+## Feature tour
+
+| | | |
+|---|---|---|
+| ![Hero](docs/features/01-hero.jpg)<br>**Hero** | ![Patient journey](docs/features/03-journey.jpg)<br>**Patient journey** | ![Did it work](docs/features/05-efficacy.png)<br>**Did it work** |
+| ![At a glance](docs/features/02-glance.jpg)<br>**At a glance** | ![Study setup](docs/features/08-study-setup.png)<br>**Study setup** | ![Light theme](docs/features/10-light-efficacy.jpg)<br>**Light theme** |
+
+*Screenshots from the shipped front end, made by a script.* Design system notes and screenshots: [docs/DESIGN.md](docs/DESIGN.md).
+
+### Delivery formats
+
+| Format | Status | Entry point |
+|---|---|---|
+| Shiny | ✓ | `run_story()`, `app_story.R` |
+| Quarto | ✓ | `story_quarto()`, `story_quarto_block()` |
+| HTML | ✓ | `export_story_html()` (+ `export_story_pdf()`) |
+
+Design system: **Lumen** (cinematic, high-contrast, glass-driven), from the **taiga** R package in [`../taiga-design-system/`](../taiga-design-system/README.md): styleguide, requirements, tokens and the Shiny · Quarto · HTML delivery model (`taiga::taiga_guide()`, `taiga::taiga_export_html()`…). This project's page is [docs/DESIGN.md](docs/DESIGN.md).
+
+<!-- taiga:end -->
+
 ## Features
 
 - **One app, three sections**: Exploratory, Safety and Efficacy analysis tabs,
